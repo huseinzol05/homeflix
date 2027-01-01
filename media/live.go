@@ -45,6 +45,7 @@ type Live struct {
 // liveRun is one ffmpeg, converting from one piece onwards.
 type liveRun struct {
 	next, wanted int
+	waiting      int // readers that need its next pieces
 	cancel       context.CancelFunc
 }
 
@@ -141,11 +142,19 @@ func (l *Live) args(k int, rate int) []string {
 	return append(a, "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
 }
 
-// run starts converting at piece k. l.mu must be held.
-func (l *Live) run(k int) {
-	if len(l.runs) > 1 { // the one that was asked for longest ago is in front
-		l.runs[0].cancel()
-		l.runs = l.runs[1:]
+// run starts converting at piece k, in place of the conversion that was asked
+// for longest ago. It does not when readers wait for both. l.mu must be held.
+func (l *Live) run(k int) bool {
+	if len(l.runs) > 1 {
+		i := 0
+		for i < len(l.runs) && l.runs[i].waiting > 0 {
+			i++
+		}
+		if i == len(l.runs) {
+			return false
+		}
+		l.runs[i].cancel()
+		l.runs = append(l.runs[:i:i], l.runs[i+1:]...)
 	}
 	ctx, cancel := context.WithCancel(l.ctx)
 	r := &liveRun{next: k, wanted: k, cancel: cancel}
@@ -168,6 +177,7 @@ func (l *Live) run(k int) {
 		}
 		l.change.Broadcast()
 	}()
+	return true
 }
 
 func (l *Live) convert(ctx context.Context, r *liveRun) error {
@@ -184,11 +194,26 @@ func (l *Live) convert(ctx context.Context, r *liveRun) error {
 				return false, err
 			}
 		}
-		if err := os.WriteFile(l.piece(k), b, 0o600); err != nil {
+		tmp, err := os.CreateTemp(l.dir, "new-")
+		if err != nil {
+			return false, err
+		}
+		_, err = tmp.Write(b)
+		if err := errors.Join(err, tmp.Close()); err != nil {
+			os.Remove(tmp.Name())
 			return false, err
 		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
+		// Two conversions never make exactly the same bytes, and a reader may be
+		// in the middle of a piece: the first one stays.
+		if _, done := l.have[k]; done || ctx.Err() != nil {
+			os.Remove(tmp.Name())
+			return false, nil
+		}
+		if err := os.Rename(tmp.Name(), l.piece(k)); err != nil {
+			return false, err
+		}
 		l.have[k] = int64(len(b))
 		l.forget(r.wanted)
 		r.next = k + 1
@@ -252,7 +277,10 @@ func (l *Live) ffmpeg(ctx context.Context, args []string, k int, each func(k, fr
 	for n := 0; ; {
 		kind, b, err := readBox(out)
 		if err != nil {
-			if e := cmd.Wait(); e != nil {
+			if err != io.EOF {
+				cancel() // it may still be writing
+			}
+			if e := cmd.Wait(); e != nil && err == io.EOF {
 				return fmt.Errorf("ffmpeg: %w: %s", e, strings.TrimSpace(stderr.String()))
 			}
 			if err != io.EOF {
@@ -269,6 +297,8 @@ func (l *Live) ffmpeg(ctx context.Context, args []string, k int, each func(k, fr
 			moof = b
 		case "mdat":
 			if short {
+				cancel()
+				cmd.Wait()
 				return errors.New("the frames are not even")
 			}
 			if n == 0 {
@@ -532,6 +562,20 @@ func (l *Live) wait(ctx context.Context, k int) (*os.File, int64, error) {
 	defer stop()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	var mine *liveRun // the conversion that will make the piece
+	on := func(r *liveRun) {
+		if r == mine {
+			return
+		}
+		if mine != nil {
+			mine.waiting--
+		}
+		if mine = r; r != nil {
+			r.waiting++
+		}
+		l.change.Broadcast()
+	}
+	defer on(nil)
 	for {
 		if err := errors.Join(l.err, ctx.Err(), l.ctx.Err()); err != nil {
 			return nil, 0, err
@@ -541,9 +585,11 @@ func (l *Live) wait(ctx context.Context, k int) (*os.File, int64, error) {
 		for i, r := range l.runs {
 			if ok && k < r.next && k >= r.next-keep/2 || !ok && k >= r.next && k <= r.next+ahead {
 				near = r
-				near.wanted = max(near.wanted, k)
+				if k > r.wanted {
+					r.wanted = k
+					l.change.Broadcast()
+				}
 				l.runs = append(append(l.runs[:i:i], l.runs[i+1:]...), r)
-				l.change.Broadcast()
 				break
 			}
 		}
@@ -554,8 +600,9 @@ func (l *Live) wait(ctx context.Context, k int) (*os.File, int64, error) {
 			f, err := os.Open(l.piece(k))
 			return f, size, err
 		}
-		if near == nil {
-			l.run(k)
+		on(near)
+		if near == nil && l.run(k) {
+			continue
 		}
 		l.change.Wait()
 	}

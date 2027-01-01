@@ -36,7 +36,7 @@ On the page, the space bar pauses, and the left and right arrows skip 10 seconds
 TVs on your network are found by themselves, and the only one is chosen for you. Homeflix remembers the TV by its own ID, so it finds it again when your router gives it another address.
 
 - **Switching it on:** pressing play wakes a TV that is off, with Wake-on-LAN. This needs the Wi-Fi (MAC) address of the TV, which macOS does not let apps look up: type it once in the TV window at the top right. Waking over Wi-Fi also has to be allowed in the TV's settings.
-- **Switching it off:** the power button at the top works with Philips Android TVs. The first time, the TV shows a PIN to type on the page. The key it gives is kept on your Mac, readable only by you.
+- **Switching it off:** the power button at the top works with Philips Android TVs. The first time, the TV shows a PIN to type on the page. The key it gives is kept on your Mac, readable only by you. If the TV's service for this stops answering, restart the TV.
 
 ## Shows
 

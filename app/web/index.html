@@ -408,12 +408,12 @@ $('power').onclick=async()=>{const b=$('power');b.disabled=true;try{const r=awai
 $('wakeform').onsubmit=async e=>{e.preventDefault();if(await post('wake',{addr:$('wake').value}))toast('Saved. Homeflix can switch the TV on now.')};
 $('pinform').onsubmit=async e=>{e.preventDefault();if(await post('pair',{pin:$('pin').value.trim()})){$('pair').close();toast('Paired. The power button now switches the TV off.')}};
 // Quick presses add up to one skip.
-let hopT,volT;
-function hop(d){const p=st.player;if(!drag){drag=true;$('seek').value=p.time}
+let hopT,volT,hopFor;
+function hop(d){const p=st.player;if(!drag||hopFor!==p.movie){drag=true;hopFor=p.movie;$('seek').value=p.time}
   const t=Math.min(Math.max(+$('seek').value+d,0),+$('seek').max);$('seek').value=t;$('t0').textContent=clock(t);
-  clearTimeout(hopT);hopT=setTimeout(()=>post('seek',{value:t}).finally(()=>drag=false),450)}
+  clearTimeout(hopT);hopT=setTimeout(()=>{if(st.player.movie!==hopFor){drag=false;return}post('seek',{value:t}).finally(()=>drag=false)},450)}
 function louder(d){volDrag=true;$('vol').value=+$('vol').value+d;clearTimeout(volT);volT=setTimeout(()=>post('volume',{value:$('vol').value/100}).finally(()=>volDrag=false),250)}
-$('next').onclick=()=>post('next').then(load);$('toggle').onclick=()=>post(st.player.state==='PAUSED'?'resume':'pause');$('stop').onclick=()=>post('stop').then(load);
+$('next').onclick=()=>{clearTimeout(hopT);drag=false;return post('next').then(load)};$('toggle').onclick=()=>post(st.player.state==='PAUSED'?'resume':'pause');$('stop').onclick=()=>post('stop').then(load);
 $('vol').oninput=()=>volDrag=true;$('vol').onchange=()=>post('volume',{value:$('vol').value/100}).then(()=>volDrag=false);
 $('rate').onchange=()=>post('rate',{value:+$('rate').value});$('quality').onchange=()=>post('quality',{value:+$('quality').value}).then(load);$('sync').onchange=()=>post('sync',{value:+$('sync').value});
 $('sub').onchange=()=>{const i=+$('sub').value,m=find(st.player.movie);localStorage.setItem('sub',i<0?'':m.subs[i].label);post('subtitle',{sub:i})};

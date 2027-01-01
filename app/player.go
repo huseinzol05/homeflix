@@ -128,7 +128,9 @@ func (p *player) state() PlayerState {
 	return s
 }
 
-func (p *player) connect(ctx context.Context) (*cast.Client, error) {
+// connect returns the connection to the TV. Only with wake does it switch the
+// TV on: someone may have switched it off on purpose.
+func (p *player) connect(ctx context.Context, wake bool) (*cast.Client, error) {
 	p.mu.Lock()
 	c := p.client
 	p.mu.Unlock()
@@ -145,21 +147,28 @@ func (p *player) connect(ctx context.Context) (*cast.Client, error) {
 	if p.app.tv().Addr == "" && !p.app.findTV(ctx) {
 		return nil, errors.New("choose a TV first")
 	}
-	c, err := dialTV(ctx, p.app.tv().Addr)
+	c, err := p.dialTV(ctx)
 	if err != nil && p.app.findTV(ctx) { // it has a new address
-		c, err = dialTV(ctx, p.app.tv().Addr)
+		c, err = p.dialTV(ctx)
 	}
-	if tv := p.app.tv(); err != nil && tv.MAC != "" {
+	if tv := p.app.tv(); err != nil && wake && tv.MAC != "" {
 		p.mu.Lock()
 		before := p.busy
 		p.busy = "Switching the TV on"
 		p.mu.Unlock()
 		quick, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if err = cast.Wake(quick, tv.MAC, tv.Addr); err == nil {
-			// It answers a little before it is ready.
-			for c, err = dialTV(quick, tv.Addr); err != nil && quick.Err() == nil; c, err = dialTV(quick, tv.Addr) {
-				time.Sleep(time.Second)
+		for i := 1; err != nil && quick.Err() == nil; i++ {
+			if e := cast.Wake(tv.MAC); e != nil {
+				err = e
+				break
 			}
+			if c, err = p.dialTV(quick); err == nil {
+				break
+			}
+			if i%4 == 0 {
+				p.app.findTV(quick)
+			}
+			time.Sleep(time.Second)
 		}
 		cancel()
 		p.setBusy(before)
@@ -180,10 +189,20 @@ func (p *player) connect(ctx context.Context) (*cast.Client, error) {
 	return c, nil
 }
 
-func dialTV(ctx context.Context, addr string) (*cast.Client, error) {
+// dialTV connects to the saved address, if that is still the chosen TV.
+func (p *player) dialTV(ctx context.Context) (*cast.Client, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	return cast.Dial(ctx, addr)
+	tv := p.app.tv()
+	c, err := cast.Dial(ctx, tv.Addr)
+	if err != nil {
+		return nil, err
+	}
+	if id := cast.Identify(ctx, tv.Addr); tv.ID != "" && id != "" && id != tv.ID {
+		c.Close()
+		return nil, errors.New("another device has the address of the TV now")
+	}
+	return c, nil
 }
 
 func (p *player) disconnect() {
@@ -233,7 +252,7 @@ func (p *player) play(m *media.Movie, start float64, sub int) error {
 
 // load starts x on the TV at x.pos.
 func (p *player) load(ctx context.Context, x *session) error {
-	c, err := p.connect(ctx)
+	c, err := p.connect(ctx, x.tries == 0)
 	if err != nil {
 		return err
 	}
@@ -495,6 +514,13 @@ func (p *player) follow(c *cast.Client, x *session, refresh bool) {
 		if broken {
 			time.Sleep(2 * time.Second)
 		}
+	}
+	if broken {
+		p.mu.Lock()
+		if p.sess == x {
+			p.sess = nil
+		}
+		p.mu.Unlock()
 	}
 }
 

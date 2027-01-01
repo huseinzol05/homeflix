@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -147,5 +148,42 @@ func TestLivePieces(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Readers far apart, more than there are conversions, must all get their part.
+func TestLiveManyReaders(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "in.mkv")
+	run(t, "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=240", "-f", "lavfi", "-i", "sine=duration=240",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-c:a", "aac", src)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	m, err := Probe(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(ctx, m, 0, 320, 0, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	errs := make(chan error)
+	for _, k := range []int{20, 45, 70, 95, 110} {
+		go func() {
+			for i := range 4 {
+				f, n, err := l.wait(ctx, k+i)
+				if err != nil || n == 0 {
+					errs <- fmt.Errorf("piece %d: %d %v", k+i, n, err)
+					return
+				}
+				f.Close()
+			}
+			errs <- nil
+		}()
+	}
+	for range 5 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
 	}
 }

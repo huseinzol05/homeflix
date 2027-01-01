@@ -79,7 +79,7 @@ func TestPair(t *testing.T) {
 	}
 	other := *k
 	other.Cert = strings.Repeat("0", 64)
-	if err := call(ctx, &other, "GET", s.URL+"/6/powerstate", nil, nil); !errors.Is(err, ErrRefused) {
+	if err := call(ctx, &other, "GET", s.URL+"/6/powerstate", nil, nil); !errors.Is(err, ErrChanged) {
 		t.Errorf("another device at the same address must be refused, got %v", err)
 	}
 }

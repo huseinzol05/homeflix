@@ -111,23 +111,15 @@ func (p *Pairing) Grant(ctx context.Context, pin string) (*Keys, error) {
 	return &p.keys, nil
 }
 
-// On reports whether the screen is on.
-func On(ctx context.Context, host string, k *Keys) (bool, error) {
-	var out struct {
-		State string `json:"powerstate"`
-	}
-	err := call(ctx, k, "GET", base(host)+"powerstate", nil, &out)
-	return out.State == "On", err
+// Power presses the power key, which switches the TV off when it is on and the
+// other way round. Asking for the state first is no use: some of these TVs never
+// answer that.
+func Power(ctx context.Context, host string, k *Keys) error {
+	return call(ctx, k, "POST", base(host)+"input/key", map[string]string{"key": "Standby"}, nil)
 }
 
-// Power switches the TV on, or to standby.
-func Power(ctx context.Context, host string, k *Keys, on bool) error {
-	state := "Standby"
-	if on {
-		state = "On"
-	}
-	return call(ctx, k, "POST", base(host)+"powerstate", map[string]string{"powerstate": state}, nil)
-}
+// ErrChanged means that another device answers at the address.
+var ErrChanged = errors.New("another device has the address of the TV")
 
 // ErrRefused means that the TV has forgotten this computer.
 var ErrRefused = errors.New("the TV wants to be paired again")
@@ -138,7 +130,7 @@ func call(ctx context.Context, k *Keys, method, address string, in, out any) err
 		body, _ = json.Marshal(in)
 	}
 	// The TV signs its own certificate: trust the one it had while pairing.
-	t := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(s tls.ConnectionState) error {
+	t := &http.Transport{MaxConnsPerHost: 1, TLSHandshakeTimeout: 6 * time.Second, TLSClientConfig: &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(s tls.ConnectionState) error {
 		if len(s.PeerCertificates) == 0 {
 			return errors.New("the TV has no certificate")
 		}
@@ -146,10 +138,12 @@ func call(ctx context.Context, k *Keys, method, address string, in, out any) err
 		if got := hex.EncodeToString(sum[:]); k.Cert == "" {
 			k.Cert = got
 		} else if k.Cert != got {
-			return ErrRefused
+			return ErrChanged
 		}
 		return nil
 	}}}
+	// The TV serves one connection at a time. One left open blocks it for everyone.
+	defer t.CloseIdleConnections()
 	c := &http.Client{Transport: t, Timeout: 8 * time.Second}
 	auth := ""
 	for {

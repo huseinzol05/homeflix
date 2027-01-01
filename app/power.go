@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -65,17 +66,12 @@ func (p *player) power() (pair bool, err error) {
 			return err
 		}
 		keys := p.app.powerKeys(tv)
-		if c, err := net.DialTimeout("tcp", tv.Addr, 1500*time.Millisecond); err != nil {
-			if _, err := p.connect(ctx); err != nil { // wakes it up
-				return err
-			}
-			if keys != nil {
-				philips.Power(ctx, host, keys, true) // the screen too
-			}
-			return nil
-		} else {
-			c.Close()
+		c, err := net.DialTimeout("tcp", tv.Addr, 1500*time.Millisecond)
+		if err != nil { // off, or at another address
+			_, err := p.connect(ctx, true)
+			return err
 		}
+		c.Close()
 		if keys == nil {
 			if !philips.Supported(ctx, host) {
 				return errors.New("only Philips Android TVs can be switched off from here")
@@ -90,29 +86,25 @@ func (p *player) power() (pair bool, err error) {
 			pair = true
 			return nil
 		}
-		on, err := philips.On(ctx, host, keys)
-		if errors.Is(err, philips.ErrRefused) {
+		p.save()
+		err = philips.Power(ctx, host, keys)
+		switch {
+		case errors.Is(err, philips.ErrChanged):
+			p.app.findTV(ctx)
+			return err
+		case errors.Is(err, philips.ErrRefused):
 			if err := p.app.savePowerKeys(tv, nil); err != nil {
 				return err
 			}
 			return errors.New("the TV has forgotten this computer. Press the button again to pair it")
+		case err != nil:
+			log.Printf("power: %v", err)
+			return errors.New("the TV's remote control service does not answer. Try again in a minute; if that does not help, take the TV off the power for a moment")
 		}
-		if err != nil {
-			return err
-		}
-		if !on {
-			return philips.Power(ctx, host, keys, true)
-		}
-		p.save()
 		p.mu.Lock()
-		c := p.client
-		playing := p.sess != nil
-		p.sess = nil
+		p.sess = nil // or the watcher would start it again
 		p.mu.Unlock()
-		if playing && c != nil {
-			c.Stop(ctx)
-		}
-		return philips.Power(ctx, host, keys, false)
+		return nil
 	})
 	return pair, err
 }

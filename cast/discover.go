@@ -106,6 +106,16 @@ func describe(ctx context.Context, location string) (name, id string) {
 	return d.Name, d.ID
 }
 
+// Identify returns the ID of the Cast device at addr, or "" if it does not say.
+func Identify(ctx context.Context, addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return ""
+	}
+	_, id := describe(ctx, "http://"+net.JoinHostPort(host, "8008")+"/ssdp/device-desc.xml")
+	return id
+}
+
 // Match finds the device d again among those on the network now: by its ID, or
 // by its name when the ID is not known and only one has that name.
 func (d Device) Match(now []Device) (Device, bool) {
