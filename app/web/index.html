@@ -32,7 +32,7 @@ header.solid{background:var(--bg)}
 .tag{border:1px solid #9a9a9a;border-radius:3px;padding:0 6px;font-size:14px}
 .row-btn{display:flex;flex-wrap:wrap;gap:12px}
 .btn{display:inline-flex;align-items:center;gap:10px;padding:0 24px;height:48px;border-radius:4px;font-weight:700;background:#6d6d6eb3}
-.btn:hover{background:#6d6d6e66}.btn.main{background:#fff;color:#000}.btn.main:hover{background:#ffffffbf}
+a.btn{color:#fff;text-decoration:none}a.btn.main{color:#000}.btn:hover{background:#6d6d6e66}.btn.main{background:#fff;color:#000}.btn.main:hover{background:#ffffffbf}
 
 section{margin:0 0 36px;position:relative;z-index:2}
 #rows{margin-top:-50px}
@@ -79,6 +79,12 @@ select{display:none}
 .box{margin-top:22px;padding:16px;border:1px solid var(--line);border-radius:6px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .box p{flex:1 1 300px;color:var(--dim)}.box strong{display:block;color:#fff}
 .path{margin-top:18px;color:#999;font-size:14px;overflow-wrap:anywhere}
+#addform{display:flex;gap:10px;margin-top:18px}#link{flex:1;height:48px;padding:0 16px;background:#2a2a2a;border:1px solid #555;border-radius:4px}
+.hint{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;color:var(--dim);font-size:14px;margin-top:4px}.text{text-decoration:underline;text-underline-offset:3px;color:#fff;padding:0}.text:hover{color:var(--dim)}
+.job{display:grid;grid-template-columns:1fr auto;gap:0 16px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}.job strong{display:block;overflow-wrap:anywhere;line-height:1.35}
+.job small{display:block;color:var(--dim);font-size:14px;margin-top:4px;font-variant-numeric:tabular-nums}.job small.bad{color:#ff9a9f}.job .bar{grid-column:1/-1;margin-top:10px;border-radius:2px;overflow:hidden}
+.job .acts{display:flex;gap:16px}#rdcode{font-size:22px;letter-spacing:.08em;color:#fff;font-weight:700;user-select:all}
+body.drop::after{content:"Drop the torrent file to download it";position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:#000c;font-size:28px;font-weight:700}
 .list{list-style:none;padding:0;margin:8px 0 0}.list li{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;padding:4px 0}
 
 #now{position:fixed;inset:auto 0 0;z-index:6;background:#181818;border-top:1px solid var(--line);padding:8px var(--gut) 12px}
@@ -92,7 +98,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 .body .pick{width:100%;max-width:340px;margin-top:8px}
 .ctl .vol{display:flex;align-items:center;gap:8px;width:140px;margin-left:10px}
 #toast{position:fixed;z-index:9;left:50%;bottom:150px;transform:translateX(-50%);max-width:calc(100vw - 32px);padding:12px 18px;border-radius:4px;background:#fff;color:#000}
-@media(max-width:620px){.top span:last-child{display:none}#hero{padding-bottom:70px}.ctl .vol{width:100px}}
+@media(max-width:620px){.top span:last-child{display:none}#addform{flex-wrap:wrap}#hero{padding-bottom:70px}.ctl .vol{width:100px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -105,12 +111,14 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 <symbol id="i-x" viewBox="0 0 24 24"><path d="m5.6 4.2 6.4 6.4 6.4-6.4 1.4 1.4-6.4 6.4 6.4 6.4-1.4 1.4-6.4-6.4-6.4 6.4-1.4-1.4 6.4-6.4-6.4-6.4z"/></symbol>
 <symbol id="i-vol" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm12-1v8a5 5 0 0 0 0-8"/></symbol>
 <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 17.4 2.8 8.2l1.9-1.9 7.3 7.3 7.3-7.3 1.9 1.9z"/></symbol>
+<symbol id="i-get" viewBox="0 0 24 24"><path d="M11 3h2v9.6l3.8-3.8 1.4 1.4L12 16.4l-6.2-6.2 1.4-1.4 3.8 3.8zM4 18h16v2H4z"/></symbol>
 <symbol id="i-tv" viewBox="0 0 24 24"><path d="M2 4h20v13H2zm2 2v9h16V6zm3 13h10v2H7z"/></symbol>
 </svg>
 
 <header id="head">
   <span class="logo">Homeflix</span>
   <input id="search" type="search" placeholder="Search movies" aria-label="Search movies">
+  <button class="top" id="downs"><svg><use href="#i-get"/></svg><span id="downtext">Downloads</span></button>
   <button class="top" id="settings"><span class="dot" id="dot"></span><svg><use href="#i-tv"/></svg><span id="tvname">Choose a TV</span></button>
 </header>
 
@@ -143,6 +151,16 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
     <label class="f">Movie folders</label><ul class="list" id="folders"></ul>
     <label class="f">Google Drive</label><ul class="list"><li><span id="gtext"></span></li></ul>
     <div class="row-btn" style="margin-top:16px"><button class="btn" id="addfolder">Add a folder</button><button class="btn" id="rescan">Look for new movies</button></div>
+  </div>
+</dialog>
+
+<dialog id="downloads" aria-labelledby="ltitle">
+  <div class="body" style="padding-top:20px"><button class="close" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button>
+    <h2 id="ltitle">Downloads</h2>
+    <form id="addform"><input id="link" aria-label="Magnet link" placeholder="Paste a magnet link" autocomplete="off" spellcheck="false"><button class="btn main">Download</button></form>
+    <div class="hint"><button type="button" class="text" id="pickfile">Open a .torrent file</button><span>or drop one anywhere on this page</span><input id="file" type="file" accept=".torrent" multiple hidden></div>
+    <div id="jobs"></div>
+    <div class="box"><p><strong id="rdh"></strong><span id="rdp"></span></p><div class="row-btn" id="rdb"></div></div>
   </div>
 </dialog>
 
@@ -305,6 +323,56 @@ function drawDrive(){
   const n=lib.movies.filter(m=>m.remote).length;
   $('gtext').textContent=!lib.drive?'Install Google Drive for desktop and sign in to it. Its movies then show up here by themselves.':lib.scanning?'Connected. Looking for movies…':`Connected, ${n} video${n===1?'':'s'}`;
 }
+// Downloads
+let jobs={items:[],debrid:{}},lastJobs='';
+const size=n=>n>=1e9?(n/1e9).toFixed(1)+' GB':Math.round(n/1e6)+' MB';
+const eta=s=>s<90?'about a minute left':s<5400?Math.round(s/60)+' min left':Math.round(s/3600)+' h left';
+function jobText(j){
+  if(j.done)return `Done, ${size(j.size)}. It is in your library.`;
+  const part=j.size?`${size(j.have)} of ${size(j.size)}`:'';
+  if(j.paused)return ['Paused',part].filter(Boolean).join(', ');
+  if(j.note)return j.note;
+  if(!j.size)return j.debrid?'Asking Real-Debrid':`Looking for people who share it${j.peers?`, ${j.peers} found`:''}`;
+  return [part,j.speed>2e4?(j.speed/1e6).toFixed(1)+' MB/s':j.debrid?'':'waiting for others',j.speed>2e4?eta((j.size-j.have)/j.speed):'',j.debrid?'Real-Debrid':`${j.peers} connected`].filter(Boolean).join(' · ');
+}
+function drawJobs(){
+  const on=jobs.items.filter(j=>!j.done&&!j.paused),sum=k=>on.reduce((n,j)=>n+j[k],0);
+  $('downtext').textContent=!on.length?'Downloads':sum('size')?Math.floor(100*sum('have')/sum('size'))+'%':'Starting';
+  if(!$('downloads').open)return;
+  const html=jobs.items.map(j=>`<div class="job" data-id="${j.id}"><div><strong>${esc(j.name)}</strong><small>${esc(jobText(j))}</small>${j.error?`<small class="bad">${esc(j.error[0].toUpperCase()+j.error.slice(1))}.</small>`:''}</div>
+    <div class="acts">${j.done?'':`<button class="text" data-a="${j.paused?'resume':'pause'}">${j.paused?(j.error?'Try again':'Resume'):'Pause'}</button>`}${j.error&&j.debrid?'<button class="text" data-a="direct">Get it without Real-Debrid</button>':''}<button class="text" data-a="remove">${j.done?'Clear':'Delete'}</button></div>
+    ${j.done?'':`<span class="bar"><i style="width:${j.size?100*j.have/j.size:0}%"></i></span>`}</div>`).join('')||'<p class="path">Nothing here yet. Finished videos show up in your library by themselves.</p>';
+  if(html!==lastJobs){const f=document.activeElement,id=f?.closest('.job')?.dataset.id,a=f?.dataset.a;$('jobs').innerHTML=lastJobs=html;if(id)$('jobs').querySelector(`[data-id="${id}"] [data-a="${a}"]`)?.focus()}
+  const d=jobs.debrid,key=JSON.stringify(d);
+  if($('rdb').dataset.k===key)return;$('rdb').dataset.k=key;
+  if(d.connected){$('rdh').textContent=`Real-Debrid is connected${d.user?' as '+d.user:''}`;$('rdp').textContent=(d.until?`Premium until ${new Date(d.until+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'})}. `:'This account has no premium, which Real-Debrid needs for torrents. ')+'New downloads go through it.';$('rdb').innerHTML='<button class="btn" data-a="debriddisconnect">Disconnect</button>'}
+  else if(d.code){$('rdh').textContent='Allow Homeflix at Real-Debrid';$('rdp').innerHTML=`Open their site, sign in and enter this code: <span id="rdcode">${esc(d.code)}</span>`;$('rdb').innerHTML=`<a class="btn main" target="_blank" rel="noopener noreferrer" href="${esc(d.url)}">Open Real-Debrid</a><button class="btn" data-a="debriddisconnect">Cancel</button>`}
+  else{$('rdh').textContent='Have a Real-Debrid account?';$('rdp').textContent=(d.error?`The last try failed: ${d.error}. `:'')+'Connect it, and downloads come from their servers at full speed instead of from other people.';$('rdb').innerHTML='<button class="btn" data-a="debridconnect">Connect</button>'}
+}
+async function loadJobs(){try{const was=jobs.items.filter(j=>!j.done).map(j=>j.id);jobs=await get('/api/downloads');drawJobs();
+  for(const j of jobs.items)if(j.done&&was.includes(j.id)){toast(j.name+' is ready');setTimeout(load,2500)}}catch{}}
+function downloads(){if(!$('downloads').open){for(const d of document.querySelectorAll('dialog[open]'))d.close();$('downloads').showModal()}loadJobs()}
+async function addFiles(list){
+  for(const f of list){
+    if(!/\.torrent$/i.test(f.name)){toast(f.name+' is not a torrent file');continue}
+    if(f.size>10e6){toast(f.name+' is too big for a torrent file');continue}
+    const u=await new Promise((ok,no)=>{const r=new FileReader;r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)});
+    await post('download',{file:u.slice(u.indexOf(',')+1)});
+  }
+  downloads();
+}
+$('downs').onclick=downloads;
+$('addform').onsubmit=async e=>{e.preventDefault();const l=$('link').value.trim();if(l&&await post('download',{link:l}))$('link').value='';loadJobs()};
+$('pickfile').onclick=()=>$('file').click();$('file').onchange=async()=>{await addFiles([...$('file').files]);$('file').value=''};
+$('jobs').onclick=async e=>{const a=e.target.dataset.a;if(a){await post('download'+a,{id:e.target.closest('.job').dataset.id});loadJobs()}};
+$('rdb').onclick=async e=>{const a=e.target.dataset.a;if(a){e.target.disabled=true;await post(a);e.target.disabled=false;loadJobs()}};
+addEventListener('paste',async e=>{const t=e.clipboardData.getData('text').trim();if(/INPUT/.test(e.target.tagName)||!/^magnet:/i.test(t))return;e.preventDefault();await post('download',{link:t});downloads()});
+let over=0;const files=e=>e.dataTransfer?.types.includes('Files');
+addEventListener('dragenter',e=>{if(files(e)){over++;document.body.classList.add('drop')}});
+addEventListener('dragleave',e=>{if(files(e)&&--over<=0){over=0;document.body.classList.remove('drop')}});
+addEventListener('dragover',e=>{if(files(e))e.preventDefault()});
+addEventListener('drop',e=>{if(!files(e))return;e.preventDefault();over=0;document.body.classList.remove('drop');addFiles([...e.dataTransfer.files])});
+
 async function setup(){
   if(!$('setup').open)$('setup').showModal();
   drawDrive();
@@ -390,7 +458,7 @@ function drawNow(){
 async function tick(){try{st=await get('/api/state');drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}
 async function load(){try{const l=await get('/api/library'),k=JSON.stringify(l);if(k!==lastLib){lastLib=k;lib=l;draw();if($('detail').open&&openShow){if(shows.get(openShow)?.now.id!==open)showShow(openShow,+$('season').value);else drawEpisodes()}if($('setup').open)drawDrive()}}catch{}}
 addEventListener('keydown',e=>{if(e.code==='Space'&&st?.player.movie&&!st.player.busy&&!/INPUT|SELECT|BUTTON/.test(e.target.tagName)){e.preventDefault();$('toggle').click()}});
-load();tick();setInterval(tick,1000);setInterval(load,5000);
+load();tick();loadJobs();setInterval(tick,1000);setInterval(load,5000);setInterval(()=>{if($('downloads').open||jobs.items.some(j=>!j.done&&!j.paused))loadJobs()},1000);
 }
 </script>
 </body>

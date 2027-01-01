@@ -220,14 +220,31 @@ func (p *player) load(ctx context.Context, x *session) error {
 	p.mu.Lock()
 	p.sess = nil // the watcher must not take the old player's end for this movie's
 	p.mu.Unlock()
-	// A player that failed before refuses every later load, so start a new one.
-	if err := c.Stop(ctx); err != nil {
-		return err
+	// A player that is running takes the new stream at once. One that failed
+	// before refuses every later load, so then a new one is started.
+	asked, warm := time.Now(), c.Status().State != "IDLE"
+	if !warm {
+		if err := c.Stop(ctx); err != nil {
+			return err
+		}
 	}
 	p.mu.Lock()
 	p.sess = x
 	p.mu.Unlock()
-	if err := c.Load(ctx, m); err != nil {
+	if warm {
+		quick, cancel := context.WithTimeout(ctx, 12*time.Second)
+		err = c.Load(quick, m)
+		cancel()
+		if err != nil {
+			log.Printf("the open player refused (%v), starting a new one", err)
+			err = c.Stop(ctx)
+		}
+		warm = err == nil && c.Status().URL == m.URL
+	}
+	if err == nil && !warm {
+		err = c.Load(ctx, m)
+	}
+	if err != nil {
 		p.mu.Lock()
 		p.sess = nil
 		p.mu.Unlock()
@@ -236,7 +253,7 @@ func (p *player) load(ctx context.Context, x *session) error {
 	if x.rate != 1 {
 		c.Rate(ctx, x.rate)
 	}
-	log.Printf("playing %q from %.0fs (converted: %t)", x.movie.Title, x.pos, x.file == "")
+	log.Printf("playing %q from %.0fs after %.1fs (converted: %t)", x.movie.Title, x.pos, time.Since(asked).Seconds(), x.file == "")
 	return nil
 }
 

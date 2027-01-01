@@ -316,6 +316,9 @@ func (c *Client) onMediaStatus(source string, raw json.RawMessage) {
 		return
 	}
 	m := s.Status[0]
+	if m.ID < c.mediaID {
+		return // the end of the stream before this one
+	}
 	c.mediaID = m.ID
 	c.status.State, c.status.IdleReason, c.status.Time = m.State, m.IdleReason, m.CurrentTime
 	c.status.Rate = m.Rate

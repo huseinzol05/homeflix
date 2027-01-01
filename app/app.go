@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 
 	"homeflix/cast"
 	"homeflix/media"
+	"homeflix/torrents"
 )
 
 //go:embed web/index.html
@@ -44,6 +46,7 @@ type App struct {
 	dir, cache string
 	live       atomic.Int32 // conversions running for the TV
 	player     *player
+	torrents   *torrents.Manager
 	rescan     chan struct{}
 
 	mu       sync.Mutex
@@ -94,11 +97,46 @@ func New() (*App, error) {
 		a.set.Seen = map[string]bool{}
 	}
 	a.player = &player{app: a}
+	downloads := filepath.Join(home, "Downloads")
+	if !contains(a.set.Folders, downloads) {
+		downloads = a.set.Folders[0]
+	}
+	if a.torrents, err = torrents.New(downloads, filepath.Join(a.dir, "torrents"), wantFile, a.kick); err != nil {
+		return nil, err
+	}
+	go func() {
+		for range time.Tick(2 * time.Second) {
+			a.torrents.Busy(a.player.state().Movie != "")
+		}
+	}()
 	go a.scanLoop()
 	go a.player.watch()
 	go a.prepareLoop()
 	go a.findTV()
 	return a, nil
+}
+
+// Close stops the downloads, which go on at the next start.
+func (a *App) Close() { a.torrents.Close() }
+
+// wantFile picks what a download saves: videos, except samples, and subtitles.
+func wantFile(name string) bool {
+	base := strings.ToLower(filepath.Base(name))
+	if media.IsSubtitle(base) {
+		return true
+	}
+	return media.IsVideo(base) && !sampleRE.MatchString(base)
+}
+
+var sampleRE = regexp.MustCompile(`(^|[ ._-])sample([ ._-]|$)`)
+
+func contains(l []string, s string) bool {
+	for _, v := range l {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) settingsPath() string { return filepath.Join(a.dir, "settings.json") }
@@ -459,6 +497,9 @@ func (a *App) Handler() http.Handler {
 		a.mu.Unlock()
 		reply(w, out, nil)
 	})
+	mux.HandleFunc("GET /api/downloads", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]any{"items": a.torrents.Views(), "debrid": a.torrents.Account()}, nil)
+	})
 	mux.HandleFunc("GET /api/tvs", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, cast.Discover(r.Context(), 2*time.Second), nil)
 	})
@@ -483,8 +524,10 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		Name   string  `json:"name"`
 		Addr   string  `json:"addr"`
 		Folder string  `json:"folder"`
+		Link   string  `json:"link"`
+		File   []byte  `json:"file"` // a .torrent file
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&in); err != nil {
 		http.Error(w, "bad request", 400)
 		return
 	}
@@ -562,6 +605,24 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		err = a.prepare(in.ID)
 	case "unprepare":
 		err = a.unprepare(in.ID)
+	case "download":
+		if len(in.File) > 0 {
+			err = a.torrents.AddFile(in.File)
+		} else {
+			err = a.torrents.AddMagnet(in.Link)
+		}
+	case "downloadpause":
+		err = a.torrents.Pause(in.ID)
+	case "downloadresume":
+		err = a.torrents.Resume(in.ID)
+	case "downloaddirect":
+		err = a.torrents.Direct(in.ID)
+	case "downloadremove":
+		err = a.torrents.Remove(in.ID)
+	case "debridconnect":
+		err = a.torrents.SignIn(r.Context())
+	case "debriddisconnect":
+		a.torrents.SignOut()
 	case "rescan":
 		a.kick()
 	case "addfolder":

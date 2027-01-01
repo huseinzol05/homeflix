@@ -57,6 +57,14 @@ type Subtitle struct {
 	Modified int64  `json:"modified"` // of the file at Path
 }
 
+// IsVideo and IsSubtitle go by the ending of the name.
+func IsVideo(name string) bool { return extensions[strings.ToLower(filepath.Ext(name))] }
+
+func IsSubtitle(name string) bool {
+	x := strings.ToLower(filepath.Ext(name))
+	return x == ".srt" || x == ".vtt" || x == ".ass"
+}
+
 // InCloud reports whether macOS fetches the file from a service such as Google
 // Drive when it is read.
 func InCloud(path string) bool { return strings.Contains(path, "/Library/CloudStorage/") }
@@ -388,7 +396,7 @@ func seconds(s float64) string { return strconv.FormatFloat(s, 'f', 3, 64) }
 func Convert(ctx context.Context, w io.Writer, m *Movie, start float64, syncMS, width int) error {
 	var stderr strings.Builder
 	cmd := exec.CommandContext(ctx, "ffmpeg", Args(m, start, syncMS, width)...)
-	cmd.Stdout, cmd.Stderr = w, &stderr
+	cmd.Stdout, cmd.Stderr = &lengthWriter{w: w, seconds: m.Duration - start}, &stderr
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(stderr.String()))
