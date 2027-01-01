@@ -24,7 +24,7 @@ type Renderer struct {
 type service struct{ typ, control string }
 
 // Open reads the TV's description, for example
-// "http://192.168.1.6:49153/nmrDescription.xml".
+// "http://192.168.1.20:49153/nmrDescription.xml".
 func Open(ctx context.Context, location string) (*Renderer, error) {
 	base, err := url.Parse(location)
 	if err != nil {

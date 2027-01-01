@@ -4,7 +4,7 @@ import (
 	"context"
 	"log"
 
-	"homeflix/media"
+	"github.com/huseinzol05/homeflix/media"
 )
 
 // fetchSubs reads the subtitles inside a Drive movie in the background. That

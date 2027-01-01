@@ -13,12 +13,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"homeflix/dlna"
-	"homeflix/media"
+	"github.com/huseinzol05/homeflix/dlna"
+	"github.com/huseinzol05/homeflix/media"
 )
 
 func main() {
-	tv := flag.String("tv", "", "the TV's description, for example http://192.168.1.6:49153/nmrDescription.xml")
+	tv := flag.String("tv", "", "the TV's description, for example http://192.168.1.20:49153/nmrDescription.xml")
 	start := flag.Float64("start", 0, "start, in seconds")
 	flag.Parse()
 	log.SetFlags(log.Ltime | log.Lmicroseconds)

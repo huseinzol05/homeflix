@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"homeflix/cast"
+	"github.com/huseinzol05/homeflix/cast"
 )
 
 func main() {
-	tv := flag.String("tv", "", "TV address, for example 192.168.1.6:8009")
+	tv := flag.String("tv", "", "TV address, for example 192.168.1.20:8009")
 	dir := flag.String("dir", ".", "folder to serve")
 	hold := flag.Duration("hold", 6*time.Second, "how long to play each file")
 	verbose := flag.Bool("v", false, "print the TV's requests and raw refusals")

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"homeflix/media"
+	"github.com/huseinzol05/homeflix/media"
 )
 
 func TestLocalOnly(t *testing.T) {

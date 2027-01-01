@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"homeflix/app"
+	"github.com/huseinzol05/homeflix/app"
 )
 
 func main() {

@@ -25,7 +25,7 @@ func TestParseEpisode(t *testing.T) {
 			t.Errorf("%s is a movie: got %+v", path, got)
 		}
 	}
-	a, b := Episode{Show: "PAW Patrol"}, Episode{Show: "Paw-Patrol"}
+	a, b := Episode{Show: "TINY Robots"}, Episode{Show: "Tiny-Robots"}
 	if a.ShowKey() != b.ShowKey() {
 		t.Error("spellings must match")
 	}

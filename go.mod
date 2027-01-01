@@ -1,4 +1,4 @@
-module homeflix
+module github.com/huseinzol05/homeflix
 
 go 1.26.12
 

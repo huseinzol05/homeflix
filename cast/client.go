@@ -69,7 +69,7 @@ type Client struct {
 	done      chan struct{}
 }
 
-// Dial connects to a Cast device, for example "192.168.1.6:8009".
+// Dial connects to a Cast device, for example "192.168.1.20:8009".
 func Dial(ctx context.Context, addr string) (*Client, error) {
 	conn, err := dial(addr)
 	if err != nil {

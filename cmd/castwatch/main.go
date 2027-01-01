@@ -9,11 +9,11 @@ import (
 	"log"
 	"time"
 
-	"homeflix/cast"
+	"github.com/huseinzol05/homeflix/cast"
 )
 
 func main() {
-	tv := flag.String("tv", "", "TV address, for example 192.168.1.6:8009")
+	tv := flag.String("tv", "", "TV address, for example 192.168.1.20:8009")
 	length := flag.Duration("for", 45*time.Second, "how long to watch")
 	flag.Parse()
 	c, err := cast.Dial(context.Background(), *tv)

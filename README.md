@@ -2,17 +2,30 @@
 
 A Netflix-style page for the movies on your Mac. Pick one and it plays on a TV with Chromecast built in, with no HDMI cable.
 
+![The Homeflix page with a made-up library](docs/homeflix.jpg)
+
+- Movies, shows with seasons, continue watching, and the next episode by itself
+- Plays what the TV cannot: 10-bit HEVC, MKV and surround sound are converted while you watch, on the Mac's video hardware
+- Subtitles from the movie or from a file next to it
+- Downloads from magnet links and `.torrent` files, directly or through your Real-Debrid account
+- Google Drive, through Google's own Mac app
+- One Go program and one HTML page; no account, no tracking
+
+You need a Mac, [Go](https://go.dev/dl/) and ffmpeg:
+
     brew install ffmpeg
-    go build -o bin/homeflix ./cmd/homeflix
-    bin/homeflix
+    CGO_ENABLED=0 go install github.com/huseinzol05/homeflix/cmd/homeflix@latest
+    homeflix
+
+`go install` puts the program in `~/go/bin`. If your shell does not find it, run `~/go/bin/homeflix`.
 
 The page opens at http://localhost:8484. It lists videos over 100 MB from Downloads, Movies and Desktop, and you can add folders. The Mac has to stay awake and on the TV's network while a movie plays; Homeflix keeps it from idling to sleep, but closing the lid still stops the movie.
 
 ## How it plays
 
 - A file the TV can play (8-bit H.264 or HEVC in MP4, stereo) is sent as it is.
-- Anything else is converted while you watch, with the Mac's video hardware. To skip, use the page: each skip starts a new stream at that point, which takes a few seconds.
-- **Prepare for TV** converts the whole movie first. The TV then gets a normal file, so its remote can move to any point.
+- Anything else is converted while you watch. To skip, use the page: each skip starts a new stream at that point, which takes about a second. Skipping with the TV remote does not work yet and starts the stream again.
+- **Prepare for TV** converts the whole movie first. The TV then gets a normal file, which its remote should be able to skip in.
 
 Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with the same name next to it. Picture subtitles (PGS, VobSub) are not supported.
 
@@ -25,6 +38,14 @@ Episodes are grouped into one tile per show, with seasons, stills and what was w
 
 Episodes show up from 15 MB, as cartoons are often small.
 
+## Downloads
+
+Press **Downloads** and paste a magnet link, or drop a `.torrent` file anywhere on the page. Only videos and subtitles are saved, to your Downloads folder, and they show up in the library when they are complete. Sharing stops when a download is finished, and downloads slow down while the TV is playing.
+
+With **Connect**, downloads go through your own [Real-Debrid](https://real-debrid.com) account instead: you type a code on their site, so Homeflix never sees your password. The sign-in is kept on your Mac, readable only by you. If Real-Debrid refuses a torrent, Homeflix tells you and does not switch to other people's computers unless you ask.
+
+Download only what you have the right to.
+
 ## Google Drive
 
 Install Google Drive for desktop (`brew install --cask google-drive`) and sign in to it. Its folders are found by themselves, and their movies show up next to the ones on the Mac. macOS may ask whether Terminal can read files managed by Google Drive; allow it.
@@ -32,23 +53,19 @@ Install Google Drive for desktop (`brew install --cask google-drive`) and sign i
 - macOS fetches a movie while it plays, so your internet has to keep up with it, and the Drive app may keep what was read on the disk.
 - Subtitle files next to the movie are ready at once. Subtitles inside a movie are spread over the whole file, so the first time they are read in the background for a few minutes while the movie starts without them.
 
-rclone is not used: the Google sign-in it shares between all its users is being retired.
-
 ## Smooth picture
 
-`cmd/castwatch` measures how smoothly the TV plays, without touching the movie: it asks the player for its clock several times a second and compares that with real time. On the Philips TV, the same movie gave:
+`cmd/castwatch` measures how evenly the TV plays, without touching the movie: it asks the player for its clock four times a second and compares that with real time. On a Philips TV, the same movie gave:
 
-| Picture sent | Speed | Time lost |
-|---|---|---|
-| 4K HEVC, 16 Mbps | 98.4 to 98.9% | 496 to 821 ms in about 45 s, in freezes of up to 184 ms per 5 s |
-| 1080p HEVC, 8 Mbps, first 45 s | 99.99% | 48 ms in 44 s |
-| 1080p HEVC, 8 Mbps, later minutes | 99.5 to 99.6% | 279 to 316 ms in 57 s, in hiccups of up to 195 ms per 5 s |
+| Converted while watching | Time lost | Clock noise | Slowest answer |
+|---|---|---|---|
+| 1080p, stream without a length | about 300 ms a minute | 18 to 22 ms | 680 to 850 ms |
+| 1080p, stream with its length | 4 ms in 54 s | 2.5 ms | 143 ms |
+| 4K, stream with its length | 6 ms in 30 s | 3.8 ms | 202 ms |
 
-The Mac is not what holds it back: it converts 1080p about 10 times faster than real time, with even frames and no gaps in the sound, and Wi-Fi was steady in the same minute. What is left happens on the TV and is not solved yet. Still to compare, on a free TV: a prepared file against a live stream, and H.264 against HEVC.
+The cause was not the Wi-Fi, the bitrate or the codec. ffmpeg cannot know how long a stream will be while it is converting, so it leaves the length out, and the TV works it out again with every piece that arrives. Homeflix writes the length into the header on its way to the TV (`media/length.go`). That alone made the picture even, and movies start in about 5 seconds.
 
-The TV's own DLNA player (ExoPlayer, outside the browser engine) is the most promising way out, but does not play yet. `cmd/dlnaplay` gave it the original MKV and an MP4 with the same 10-bit 4K picture. Both times it asked for the file from the start seven times within a second and stopped. Next: a small 8-bit H.264 file to tell a handshake problem from a format problem.
-
-1080p is smoother but not perfect, so it is the default, and the player's picture menu has 4K for TVs that can take it. The clock shows freezes, not single dropped frames, and it does not show the slight unevenness of 24 fps film on a 60 Hz screen; the TV's own motion setting deals with that.
+The clock shows freezes, not single dropped frames, and it does not show the slight unevenness of 24 fps film on a 60 Hz screen; the TV's own motion setting deals with that.
 
 ## Sound in sync
 
@@ -61,16 +78,29 @@ Tested on a Philips 55PUT8215 (Android TV) with `cmd/castprobe`, which reports w
 | Stream | Result |
 |---|---|
 | H.264 8-bit MP4, 1080p and 4K | plays |
-| HEVC 8-bit MP4, 4K | plays, with small freezes |
+| HEVC 8-bit MP4, 4K | plays |
 | HEVC 10-bit, MP4 or MKV | fails |
 | HLS, TS or fMP4 | loads one segment, then hangs |
 | Fragmented MP4 with `empty_moov`, sent while converting | plays |
 | Fragmented MP4 with `delay_moov` | never starts |
 
-After one failed load its player refuses every later one until it is closed, so Homeflix opens a new player for each movie.
+After one failed load its player refuses every later one until it is closed, so Homeflix then opens a new player.
+
+Its DLNA player (ExoPlayer) did not play the two 10-bit files we tried. `dlna` and `cmd/dlnaplay` are there for whoever wants to go on.
 
 ## Privacy
 
-The page answers only on this computer. The TV fetches the movie from a second port under a random address, which serves only what is playing. Nothing is sent to the internet, apart from reading Google Drive when it is connected.
+The page answers only on this computer. The TV fetches the movie from a second port under a random address, which serves only what is playing. Nothing is sent to the internet, apart from downloads you start and reading Google Drive when it is connected. A direct torrent download shows your internet address to the others who share it, as with any torrent program.
 
 Settings are in `~/Library/Application Support/Homeflix`, with prepared movies in `prepared`. Pictures and subtitles are in `~/Library/Caches/Homeflix`.
+
+## Development
+
+    go vet -tags nosqlite ./...
+    go test -race -tags nosqlite ./...
+
+The tests need ffmpeg, but no TV and no internet. `nosqlite`, like `CGO_ENABLED=0` above, leaves out a database the torrent library can use, which takes minutes to compile.
+
+## License
+
+[MIT](LICENSE). Homeflix is not connected to Netflix, Google, Real-Debrid or any TV maker.

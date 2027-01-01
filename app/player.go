@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"homeflix/cast"
-	"homeflix/media"
+	"github.com/huseinzol05/homeflix/cast"
+	"github.com/huseinzol05/homeflix/media"
 )
 
 // session is one movie on the TV.

@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"homeflix/cast"
-	"homeflix/media"
-	"homeflix/torrents"
+	"github.com/huseinzol05/homeflix/cast"
+	"github.com/huseinzol05/homeflix/media"
+	"github.com/huseinzol05/homeflix/torrents"
 )
 
 //go:embed web/index.html

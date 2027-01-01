@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"homeflix/media"
+	"github.com/huseinzol05/homeflix/media"
 )
 
 // TestDriveFolder scans a folder laid out like the one of Google's Drive app.
