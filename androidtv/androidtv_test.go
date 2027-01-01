@@ -20,6 +20,7 @@ type tv struct {
 	code  chan string
 	keys  chan uint64
 	off   bool
+	late  bool // it goes off just before the key
 }
 
 func (s *tv) listen(t *testing.T, serve func(*tls.Conn) error) string {
@@ -82,6 +83,10 @@ func (s *tv) remote(c *tls.Conn) error {
 		return errors.New("no answer to the ping")
 	}
 	if s.off {
+		if s.late {
+			send(c, field(40, number(1, 1)))
+			time.Sleep(settle / 3)
+		}
 		send(c, field(40, number(1, 0)))
 		if m, err := receive(c); err == nil {
 			t := m[10]
@@ -140,13 +145,15 @@ func TestPairAndOff(t *testing.T) {
 		t.Errorf("key %d", got)
 	}
 	s.off = true
-	if err := off(ctx, addr, mine); err != nil {
-		t.Error(err)
-	}
-	select {
-	case k := <-s.keys:
-		t.Errorf("a TV that is off got a key (%d): that switches it on", k)
-	case <-time.After(200 * time.Millisecond):
+	for _, s.late = range []bool{false, true} {
+		if err := off(ctx, addr, mine); err != nil {
+			t.Error(err)
+		}
+		select {
+		case k := <-s.keys:
+			t.Errorf("a TV that is off got a key (%d, late %t): that switches it on", k, s.late)
+		case <-time.After(settle + 200*time.Millisecond):
+		}
 	}
 	other := *mine
 	other.TV = "00"

@@ -127,6 +127,7 @@ func New() (*App, error) {
 // Close stops the downloads, which go on at the next start.
 func (a *App) Close() {
 	a.player.closeLive(nil)
+	a.player.endPairing(nil)
 	a.torrents.Close()
 }
 

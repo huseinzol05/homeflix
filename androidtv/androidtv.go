@@ -17,6 +17,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"strings"
@@ -237,15 +238,52 @@ func off(ctx context.Context, addr string, k *Keys) error {
 		return err
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(10 * time.Second))
-	active, pressed := uint64(features), false
-	for {
-		m, err := receive(c)
-		if e := net.Error(nil); pressed && errors.As(err, &e) && e.Timeout() {
-			return ErrStillOn
+	type news struct {
+		m   message
+		err error
+	}
+	heard, done := make(chan news), make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			m, err := receive(c)
+			select {
+			case heard <- news{m, err}:
+			case <-done:
+				return
+			}
+			if err != nil {
+				return
+			}
 		}
+	}()
+	c.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	active, pressed := uint64(features), false
+	giveUp := time.NewTimer(8 * time.Second)
+	defer giveUp.Stop()
+	var press <-chan time.Time
+	for {
+		var n news
+		select {
+		case n = <-heard:
+		case <-press: // it is still on
+			press, pressed = nil, true
+			if err := send(c, field(10, join(number(1, keyPower), number(2, 3)))); err != nil { // a short press
+				return refused(err)
+			}
+			giveUp.Reset(8 * time.Second)
+			continue
+		case <-giveUp.C:
+			if pressed {
+				return ErrStillOn
+			}
+			return errors.New("the TV did not answer in time")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		m, err := n.m, n.err
 		if err != nil {
-			if pressed { // it went to sleep without a word
+			if e := net.Error(nil); pressed && (errors.Is(err, io.EOF) || errors.As(err, &e)) { // it went to sleep without a word
 				return nil
 			}
 			return refused(err)
@@ -277,11 +315,8 @@ func off(ctx context.Context, addr string, k *Keys) error {
 			if state.number(1) == 0 {
 				return nil
 			}
-			if !pressed {
-				pressed = true
-				time.Sleep(settle)                                       // or the key may get lost
-				say = field(10, join(number(1, keyPower), number(2, 3))) // a short press
-				c.SetDeadline(time.Now().Add(8 * time.Second))
+			if !pressed && press == nil {
+				press = time.After(settle) // or the key may get lost
 			}
 		}
 		if say != nil {

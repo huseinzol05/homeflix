@@ -34,8 +34,9 @@ type session struct {
 	width int         // widest picture to send
 	rate  float64
 	pos   float64
-	tries int // restarts since it last played well
-	good  int // seconds played since the last start
+	tries int  // restarts since it last played well
+	auto  bool // nobody asked for it, so it must not switch the TV on
+	good  int  // seconds played since the last start
 }
 
 // whole reports whether the TV got a file it can move around in.
@@ -263,10 +264,14 @@ func (p *player) play(m *media.Movie, start float64, sub int) error {
 
 // load starts x on the TV at x.pos.
 func (p *player) load(ctx context.Context, x *session) error {
-	c, err := p.connect(ctx, x.tries == 0)
+	c, err := p.connect(ctx, !x.auto)
 	if err != nil {
 		return err
 	}
+	if x.auto && c.Status().Standby {
+		return errors.New("the TV was switched off")
+	}
+	x.auto = false
 	host, err := p.listen(p.app.tv().Addr)
 	if err != nil {
 		return err
@@ -512,6 +517,7 @@ func (p *player) follow(c *cast.Client, x *session, refresh bool) {
 		if n := p.app.next(x.movie); n != nil && !broken && s.IdleReason == "FINISHED" && p.app.goesOn() {
 			next := *x
 			next.turnTo(n)
+			next.auto = true
 			p.locked("Starting the next episode", func(ctx context.Context) error { return p.load(ctx, &next) })
 		}
 		return
@@ -520,7 +526,7 @@ func (p *player) follow(c *cast.Client, x *session, refresh bool) {
 	for broken = true; broken && tries < 3; {
 		tries++
 		next := *x
-		next.tries = tries
+		next.tries, next.auto = tries, true
 		broken = p.locked("Reconnecting", func(ctx context.Context) error { return p.load(ctx, &next) }) != nil
 		if broken {
 			time.Sleep(2 * time.Second)
@@ -544,6 +550,7 @@ func (p *player) choose(d cast.Device) error {
 		if playing {
 			return errors.New("stop the movie first")
 		}
+		p.endPairing(nil)
 		p.disconnect()
 		if old := p.app.tv(); old.ID != "" && old.ID == d.ID {
 			d.MAC = old.MAC

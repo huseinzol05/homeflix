@@ -61,15 +61,21 @@ func (p *player) power() (pair bool, err error) {
 		p.mu.Unlock()
 		c, err := p.connect(ctx, off)
 		if err != nil && !off { // it went off just now
+			off = true
 			c, err = p.connect(ctx, true)
 		}
 		if err != nil {
 			return err
 		}
-		if c.Status().Standby {
-			p.setBusy("Switching the TV on")
-			defer p.setPower(true)
-			return c.TurnOn(ctx)
+		if off || c.Status().Standby {
+			if c.Status().Standby { // some light the screen when they wake up
+				p.setBusy("Switching the TV on")
+				if err := c.TurnOn(ctx); err != nil {
+					return err
+				}
+			}
+			p.setPower(true)
+			return nil
 		}
 		tv := p.app.tv()
 		host, _, err := net.SplitHostPort(tv.Addr)
@@ -84,11 +90,13 @@ func (p *player) power() (pair bool, err error) {
 				return errors.New("this TV cannot be switched off from here: only Android TVs and Google TVs can")
 			}
 			p.mu.Lock()
-			if p.pairing != nil {
-				p.pairing.Close()
-			}
+			old := p.pairing
 			p.pairing, p.pairTV = x, tv
 			p.mu.Unlock()
+			if old != nil {
+				old.Close()
+			}
+			time.AfterFunc(3*time.Minute, func() { p.endPairing(x) })
 			pair = true
 			return nil
 		}
@@ -194,6 +202,21 @@ func (p *player) checkPower() {
 	p.setPower(err == nil && !c.Status().Standby)
 }
 
+// endPairing gives up x, or with nil whatever pairing is going on.
+func (p *player) endPairing(x *androidtv.Pairing) {
+	p.mu.Lock()
+	if x == nil {
+		x = p.pairing
+	}
+	if p.pairing == x {
+		p.pairing = nil
+	}
+	p.mu.Unlock()
+	if x != nil {
+		x.Close()
+	}
+}
+
 // pair finishes pairing with the code on the screen of the TV.
 func (p *player) pair(code string) error {
 	return p.do("", func(ctx context.Context) error {
@@ -207,10 +230,7 @@ func (p *player) pair(code string) error {
 		if errors.Is(err, androidtv.ErrCode) {
 			return err // it can be typed again
 		}
-		x.Close()
-		p.mu.Lock()
-		p.pairing = nil
-		p.mu.Unlock()
+		p.endPairing(x)
 		if err != nil {
 			log.Printf("pairing: %v", err)
 			return errors.New("the TV gave up waiting. Press the power button for a new code")
