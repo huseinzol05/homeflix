@@ -26,7 +26,9 @@ Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with
 | 1080p HEVC, 8 Mbps, first 45 s | 99.99% | 48 ms in 44 s |
 | 1080p HEVC, 8 Mbps, later minutes | 99.5 to 99.6% | 279 to 316 ms in 57 s, in hiccups of up to 195 ms per 5 s |
 
-The Mac is not what holds it back: it converts 1080p about 10 times faster than real time, with even frames and no gaps in the sound, and Wi-Fi was steady in the same minute. What is left happens on the TV and is not solved yet. Still to compare, on a free TV: a prepared file against a live stream, H.264 against HEVC, and the TV's own DLNA player, which does not run in its browser engine.
+The Mac is not what holds it back: it converts 1080p about 10 times faster than real time, with even frames and no gaps in the sound, and Wi-Fi was steady in the same minute. What is left happens on the TV and is not solved yet. Still to compare, on a free TV: a prepared file against a live stream, and H.264 against HEVC.
+
+The TV's own DLNA player (ExoPlayer, outside the browser engine) is the most promising way out, but does not play yet. `cmd/dlnaplay` gave it the original MKV and an MP4 with the same 10-bit 4K picture. Both times it asked for the file from the start seven times within a second and stopped. Next: a small 8-bit H.264 file to tell a handshake problem from a format problem.
 
 1080p is smoother but not perfect, so it is the default, and the player's picture menu has 4K for TVs that can take it. The clock shows freezes, not single dropped frames, and it does not show the slight unevenness of 24 fps film on a 60 Hz screen; the TV's own motion setting deals with that.
 

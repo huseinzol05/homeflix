@@ -55,7 +55,18 @@ dialog::backdrop{background:#000b}
 .body{padding:6px 22px 26px}
 .close{position:absolute;z-index:2;top:12px;right:12px;width:44px;border-radius:50%;background:#000b;display:grid;place-items:center}
 label.f{display:block;margin-top:20px;color:var(--dim)}
-select{display:block;width:100%;max-width:340px;height:44px;margin-top:6px;padding:0 10px;background:#2d2d2d;color:#fff;border:1px solid #666;border-radius:4px}
+select{display:none}
+.pick{display:inline-flex;align-items:center;justify-content:space-between;gap:14px;height:44px;padding:0 14px 0 18px;background:#2a2a2a;color:#fff;border:1px solid #555;border-radius:4px;text-align:left;white-space:nowrap}
+.pick span{overflow:hidden;text-overflow:ellipsis}
+.pick svg{width:16px;height:16px;transition:transform .15s}
+.pick:hover:enabled{background:#383838;border-color:#8a8a8a}
+.pick[aria-expanded=true]{border-color:#fff}.pick[aria-expanded=true] svg{transform:rotate(180deg)}
+.menu{position:fixed;inset:auto;margin:0;padding:8px 0;max-height:min(50vh,420px);overflow-y:auto;background:#181818;color:#fff;border:1px solid #555;border-radius:6px;box-shadow:0 12px 32px #000c;scrollbar-color:#666 #181818}
+.menu:focus{outline:none}
+.menu div{display:flex;align-items:center;gap:12px;min-height:42px;padding:8px 28px 8px 16px;cursor:pointer;white-space:nowrap;color:#d0d0d0;font-size:15px}
+.menu div::before{content:"";flex:none;width:8px;height:14px;margin:0 4px;border:solid #0000;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+.menu [aria-selected=true]{color:#fff;font-weight:700}.menu [aria-selected=true]::before{border-color:var(--red)}
+.menu .at{background:#333;color:#fff}
 .box{margin-top:22px;padding:16px;border:1px solid var(--line);border-radius:6px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .box p{flex:1 1 300px;color:var(--dim)}.box strong{display:block;color:#fff}
 .path{margin-top:18px;color:#999;font-size:14px;overflow-wrap:anywhere}
@@ -68,8 +79,9 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 .ctl button{min-width:44px;display:grid;place-items:center;border-radius:4px;font-size:14px;padding:0 8px}.ctl button:hover{background:#333}
 .ctl .who{flex:1 1 180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ctl .who small{display:block;color:var(--dim);font-size:13px}
-.ctl select{width:auto;max-width:170px;margin:0;font-size:14px}
-.ctl .vol{display:flex;align-items:center;gap:6px;width:130px}
+.ctl .pick{display:inline-flex;font-size:14px;padding:0 12px 0 16px;max-width:210px;margin-left:4px}.ctl .pick:hover{background:#383838}
+.body .pick{width:100%;max-width:340px;margin-top:8px}
+.ctl .vol{display:flex;align-items:center;gap:8px;width:140px;margin-left:10px}
 #toast{position:fixed;z-index:9;left:50%;bottom:150px;transform:translateX(-50%);max-width:calc(100vw - 32px);padding:12px 18px;border-radius:4px;background:#fff;color:#000}
 @media(max-width:620px){.top span:last-child{display:none}#hero{padding-bottom:70px}.ctl .vol{width:100px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -83,6 +95,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16m-1 6h2v7h-2zm0-3h2v2h-2z"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="m5.6 4.2 6.4 6.4 6.4-6.4 1.4 1.4-6.4 6.4 6.4 6.4-1.4 1.4-6.4-6.4-6.4 6.4-1.4-1.4 6.4-6.4-6.4-6.4z"/></symbol>
 <symbol id="i-vol" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm12-1v8a5 5 0 0 0 0-8"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 17.4 2.8 8.2l1.9-1.9 7.3 7.3 7.3-7.3 1.9 1.9z"/></symbol>
 <symbol id="i-tv" viewBox="0 0 24 24"><path d="M2 4h20v13H2zm2 2v9h16V6zm3 13h10v2H7z"/></symbol>
 </svg>
 
@@ -107,7 +120,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
   <div class="body">
     <div class="meta" id="dmeta"></div>
     <div class="row-btn"><button class="btn main" id="dplay"><svg><use href="#i-play"/></svg><span id="dplaytext"></span></button><button class="btn" id="drestart">Play from the start</button></div>
-    <label class="f" for="dsub">Subtitles<select id="dsub"></select></label>
+    <div><label class="f">Subtitles</label><select id="dsub" aria-label="Subtitles"></select></div>
     <div class="box"><p><strong id="preph"></strong><span id="prepp"></span></p><button class="btn" id="prepb"></button></div>
     <p class="path" id="dpath"></p>
   </div>
@@ -241,12 +254,53 @@ $('vol').oninput=()=>volDrag=true;$('vol').onchange=()=>post('volume',{value:$('
 $('rate').onchange=()=>post('rate',{value:+$('rate').value});$('quality').onchange=()=>post('quality',{value:+$('quality').value}).then(load);$('sync').onchange=()=>post('sync',{value:+$('sync').value});
 $('sub').onchange=()=>{const i=+$('sub').value,m=find(st.player.movie);localStorage.setItem('sub',i<0?'':m.subs[i].label);post('subtitle',{sub:i})};
 
+// Each select keeps the options and the value; a button and a menu in the page's
+// own style stand in for it.
+function dress(sel){
+  const b=document.createElement('button'),m=document.createElement('div'),own=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value');
+  let at=-1;
+  b.type='button';b.className='pick';b.innerHTML='<span></span><svg><use href="#i-down"/></svg>';
+  b.setAttribute('aria-haspopup','listbox');b.setAttribute('aria-expanded','false');b.setAttribute('aria-controls',m.id=sel.id+'-menu');
+  m.className='menu';m.popover='auto';m.tabIndex=-1;m.setAttribute('role','listbox');m.setAttribute('aria-label',sel.getAttribute('aria-label'));
+  sel.after(b,m);
+  const face=()=>{const t=sel.options[sel.selectedIndex]?.textContent||'';if(b.firstChild.textContent!==t)b.firstChild.textContent=t;b.disabled=sel.disabled;b.setAttribute('aria-label',sel.getAttribute('aria-label')+': '+t)};
+  const move=i=>{const o=m.children;at=Math.max(0,Math.min(o.length-1,i));[...o].forEach((e,j)=>e.classList.toggle('at',j===at));o[at]?.scrollIntoView({block:'nearest'});m.setAttribute('aria-activedescendant',o[at]?.id||'')};
+  const choose=i=>{m.hidePopover();b.focus();if(i!==sel.selectedIndex){sel.selectedIndex=i;face();sel.dispatchEvent(new Event('change'))}};
+  const openMenu=()=>{
+    m.innerHTML=[...sel.options].map((o,i)=>`<div role="option" id="${m.id}-${i}" aria-selected="${i===sel.selectedIndex}">${esc(o.textContent)}</div>`).join('');
+    m.style.minWidth=b.offsetWidth+'px';m.showPopover();
+    const r=b.getBoundingClientRect(),h=m.offsetHeight,below=innerHeight-r.bottom-12;
+    m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+'px';
+    m.style.top=(below>=h?r.bottom+6:Math.max(8,r.top-h-6))+'px';
+    move(sel.selectedIndex);m.focus({preventScroll:true});
+  };
+  const isOpen=()=>m.matches(':popover-open');
+  Object.defineProperty(sel,'value',{get(){return own.get.call(sel)},set(v){own.set.call(sel,v);face()}});
+  new MutationObserver(face).observe(sel,{childList:true,attributes:true,attributeFilter:['disabled']});
+  let was=false;b.onpointerdown=()=>was=isOpen();
+  b.onclick=()=>{if(was){was=false;if(isOpen())m.hidePopover()}else openMenu()};
+  m.addEventListener('toggle',e=>b.setAttribute('aria-expanded',e.newState==='open'));
+  m.onclick=e=>{const o=e.target.closest('[role=option]');if(o)choose([...m.children].indexOf(o))};
+  m.onpointermove=e=>{const o=e.target.closest('[role=option]');if(o&&!o.classList.contains('at')){[...m.children].forEach(x=>x.classList.toggle('at',x===o));at=[...m.children].indexOf(o)}};
+  b.onkeydown=m.onkeydown=e=>{
+    const k=e.key;
+    if(!isOpen()){if(k==='ArrowDown'||k==='ArrowUp'){e.preventDefault();openMenu()}return}
+    if(k==='ArrowDown')move(at+1);else if(k==='ArrowUp')move(at-1);else if(k==='Home')move(0);else if(k==='End')move(1e9);
+    else if(k==='Enter'||k===' ')choose(at);else if(k==='Tab'){m.hidePopover();return}
+    else if(k.length===1){const n=[...sel.options],i=n.findIndex((o,j)=>j>at&&o.textContent.toLowerCase().startsWith(k.toLowerCase()));move(i<0?Math.max(0,n.findIndex(o=>o.textContent.toLowerCase().startsWith(k.toLowerCase()))):i)}
+    else return;
+    e.preventDefault();
+  };
+  face();
+}
+for(const x of document.querySelectorAll('select'))dress(x);
+
 let subFor='';
 function drawNow(){
   const p=st.player,m=find(p.movie);$('now').hidden=!m&&!p.busy;
   $('tvname').textContent=st.tv.name||'Choose a TV';$('dot').className='dot'+(p.online?' on':'');
   if(p.error&&p.error!==lastErr)toast(p.error);lastErr=p.error;
-  for(const c of $('now').querySelectorAll('button,select,input'))c.disabled=!!p.busy||!m;
+  for(const c of $('now').querySelectorAll('.ctl>button:not(.pick),select,input'))if(c.disabled!==(!!p.busy||!m))c.disabled=!!p.busy||!m;
   $('nowstate').textContent=p.busy||({PLAYING:'Playing on ',PAUSED:'Paused on ',BUFFERING:'Loading on '}[p.state]||'')+(st.tv.name||'');
   if(!m){$('nowtitle').textContent='';return}
   $('nowtitle').textContent=m.title;$('t1').textContent=clock(p.duration);$('seek').max=Math.floor(p.duration);
@@ -254,7 +308,7 @@ function drawNow(){
   if(!volDrag)$('vol').value=p.volume*100;
   const paused=p.state==='PAUSED';$('toggleicon').setAttribute('href',paused?'#i-play':'#i-pause');$('toggle').setAttribute('aria-label',paused?'Play':'Pause');
   if(subFor!==m.id){subFor=m.id;$('sub').innerHTML='<option value="-1">Subtitles off</option>'+m.subs.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join('')}
-  for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync],['quality',st.full4K?3840:1920]])if(document.activeElement!==$(id))$(id).value=v;
+  for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync],['quality',st.full4K?3840:1920]])if($(id).value!==String(v))$(id).value=v;
 }
 async function tick(){try{st=await get('/api/state');drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}
 async function load(){try{const l=await get('/api/library'),k=JSON.stringify(l);if(k!==lastLib){lastLib=k;lib=l;draw()}}catch{}}
