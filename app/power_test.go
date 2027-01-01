@@ -1,8 +1,10 @@
 package app
 
 import (
+	"net"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/huseinzol05/homeflix/cast"
 	"github.com/huseinzol05/homeflix/philips"
@@ -30,5 +32,26 @@ func TestPowerKeys(t *testing.T) {
 	a.savePowerKeys(one, nil)
 	if a.powerKeys(one) != nil {
 		t.Error("the keys were not forgotten")
+	}
+}
+
+func TestPowerState(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &App{dir: t.TempDir()}
+	a.player = &player{app: a}
+	if s := a.player.state().Power; s != "" {
+		t.Errorf("%q before looking", s)
+	}
+	a.set.TV = cast.Device{Name: "TV", Addr: l.Addr().String()}
+	l.Close() // nobody answers
+	go a.player.watchPower()
+	for i := 0; a.player.state().Power != "off"; i++ {
+		if i > 50 {
+			t.Fatal("a TV that does not answer is off")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

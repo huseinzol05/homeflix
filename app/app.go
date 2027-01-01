@@ -112,6 +112,7 @@ func New() (*App, error) {
 	}()
 	go a.scanLoop()
 	go a.player.watch()
+	go a.player.watchPower()
 	go a.prepareLoop()
 	go func() { // also later: routers give out new addresses
 		for ; ; time.Sleep(5 * time.Minute) {

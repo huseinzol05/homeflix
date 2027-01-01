@@ -59,8 +59,22 @@ func (p *player) power() (pair bool, err error) {
 	err = p.do("Asking the TV", func(ctx context.Context) error {
 		c, err := p.connect(ctx, false)
 		if err != nil { // off
-			_, err := p.connect(ctx, true)
-			return err
+			c, err := p.connect(ctx, true)
+			if err != nil {
+				return err
+			}
+			p.setPower(true)
+			// Some wake up with the screen still off. Give it time to come on
+			// before pressing the key, which would switch it off again.
+			if switched(ctx, c, true) == nil {
+				return nil
+			}
+			tv := p.app.tv()
+			host, _, err := net.SplitHostPort(tv.Addr)
+			if keys := p.app.powerKeys(tv); err == nil && keys != nil {
+				return philips.Power(ctx, host, keys)
+			}
+			return nil
 		}
 		tv := p.app.tv()
 		host, _, err := net.SplitHostPort(tv.Addr)
@@ -104,6 +118,77 @@ func (p *player) power() (pair bool, err error) {
 		return switched(ctx, c, was)
 	})
 	return pair, err
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+func (p *player) setPower(on bool) { p.mu.Lock(); p.tvPower = onOff(on); p.mu.Unlock() }
+
+// watchPower keeps track of whether the TV is on, so that the page can show it.
+// It stays connected, as the TV then tells about a change by itself.
+func (p *player) watchPower() {
+	for ; ; time.Sleep(4 * time.Second) {
+		addr := p.app.tv().Addr
+		if addr == "" {
+			continue
+		}
+		p.mu.Lock()
+		connected := p.client != nil
+		p.mu.Unlock()
+		if !connected {
+			// Knock first. This takes long when the TV is off, so no command
+			// has to wait for it.
+			c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+			if err != nil {
+				if p.op.TryLock() { // a command may be switching it on
+					p.setPower(false)
+					p.op.Unlock()
+				}
+				continue
+			}
+			c.Close()
+		}
+		if p.op.TryLock() {
+			p.checkPower()
+			p.op.Unlock()
+		}
+	}
+}
+
+// checkPower looks once. The caller holds p.op.
+func (p *player) checkPower() {
+	p.mu.Lock()
+	c, playing := p.client, p.sess != nil
+	p.mu.Unlock()
+	if playing { // follow looks after the connection
+		p.setPower(true)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if c != nil {
+		if c.Refresh(ctx) == nil {
+			p.setPower(true)
+			return
+		}
+		c.Close()
+		p.mu.Lock()
+		p.client = nil
+		p.mu.Unlock()
+		return // knock again next time
+	}
+	c, err := p.dialTV(ctx)
+	if err == nil {
+		p.mu.Lock()
+		p.client = c
+		p.mu.Unlock()
+	}
+	p.setPower(err == nil)
 }
 
 // switched waits until the TV is no longer how it was. One that is off may also

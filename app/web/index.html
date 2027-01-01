@@ -462,7 +462,8 @@ for(const x of document.querySelectorAll('select'))dress(x);
 let subFor='';
 function drawNow(){
   const p=st.player,m=find(p.movie);$('now').hidden=!m&&!p.busy;
-  $('tvname').textContent=st.tv.name||'Choose a TV';$('dot').className='dot'+(p.online?' on':'');
+  $('tvname').textContent=st.tv.name?st.tv.name+(p.power?' · '+(p.power==='on'?'On':'Off'):''):'Choose a TV';$('dot').className='dot'+(p.power==='on'?' on':'');
+  const sw=p.power==='on'?'Switch the TV off':p.power==='off'?'Switch the TV on':'Switch the TV on or off';if($('power').title!==sw){$('power').title=sw;$('power').setAttribute('aria-label',sw)}$('power').hidden=!st.tv.name;
   if(p.error&&p.error!==lastErr)toast(p.error);lastErr=p.error;
   if(p.note&&p.note!==lastNote)toast(p.note);lastNote=p.note;
   for(const c of $('now').querySelectorAll('.ctl>button:not(.pick),select,input'))if(c.disabled!==(!!p.busy||!m))c.disabled=!!p.busy||!m;

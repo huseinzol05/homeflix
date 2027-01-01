@@ -88,6 +88,7 @@ type player struct {
 	server net.Listener
 	lives  []*media.Live // not closed yet
 
+	tvPower string           // see PlayerState.Power
 	pairing *philips.Pairing // waiting for the PIN
 	pairTV  cast.Device
 }
@@ -107,16 +108,20 @@ type PlayerState struct {
 	Rate     float64 `json:"rate"`
 	Direct   bool    `json:"direct"`
 	Online   bool    `json:"online"`
+	Power    string  `json:"power"` // of the TV: on, off, or "" when not known
 	TVApp    string  `json:"tvApp"`
 }
 
 func (p *player) state() PlayerState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := PlayerState{State: "IDLE", Busy: p.busy, Error: p.err, Note: p.note, Sub: -1, Rate: 1}
+	s := PlayerState{State: "IDLE", Busy: p.busy, Error: p.err, Note: p.note, Sub: -1, Rate: 1, Power: p.tvPower}
 	if p.client != nil {
 		c := p.client.Status()
 		s.Online, s.Volume, s.TVApp = true, c.Volume, c.App
+		if s.Power != "" {
+			s.Power = onOff(!c.Standby)
+		}
 		if p.sess != nil {
 			s.State = c.State
 		}
