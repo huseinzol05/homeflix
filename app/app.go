@@ -96,6 +96,7 @@ func New() (*App, error) {
 	if a.set.Seen == nil {
 		a.set.Seen = map[string]bool{}
 	}
+	os.RemoveAll(a.liveDir()) // left by a crash
 	a.player = &player{app: a}
 	downloads := filepath.Join(home, "Downloads")
 	if !contains(a.set.Folders, downloads) {
@@ -112,12 +113,21 @@ func New() (*App, error) {
 	go a.scanLoop()
 	go a.player.watch()
 	go a.prepareLoop()
-	go a.findTV()
+	go func() { // also later: routers give out new addresses
+		for ; ; time.Sleep(5 * time.Minute) {
+			if a.player.state().Movie == "" {
+				a.findTV(context.Background())
+			}
+		}
+	}()
 	return a, nil
 }
 
 // Close stops the downloads, which go on at the next start.
-func (a *App) Close() { a.torrents.Close() }
+func (a *App) Close() {
+	a.player.closeLive(nil)
+	a.torrents.Close()
+}
 
 // wantFile picks what a download saves: videos, except samples, and subtitles.
 func wantFile(name string) bool {
@@ -141,7 +151,7 @@ func contains(l []string, s string) bool {
 
 func (a *App) settingsPath() string { return filepath.Join(a.dir, "settings.json") }
 func (a *App) cacheDir() string     { return a.cache }
-func (a *App) tv() string           { a.mu.Lock(); defer a.mu.Unlock(); return a.set.TV.Addr }
+func (a *App) tv() cast.Device      { a.mu.Lock(); defer a.mu.Unlock(); return a.set.TV }
 func (a *App) sync() int            { a.mu.Lock(); defer a.mu.Unlock(); return a.set.SyncMS }
 
 func (a *App) width() int { a.mu.Lock(); defer a.mu.Unlock(); return a.set.width() }
@@ -210,18 +220,29 @@ func following(m *media.Movie, all []*media.Movie) *media.Movie {
 
 func (a *App) goesOn() bool { a.mu.Lock(); defer a.mu.Unlock(); return !a.set.StopEach }
 
-// findTV takes the only TV on the network when none was chosen, and follows the
-// chosen one when its address changes.
-func (a *App) findTV() {
-	found := cast.Discover(context.Background(), 2*time.Second)
+// findTV looks for the chosen TV, which may have got another address, or takes
+// the only one there is when none was chosen. It reports whether that changed
+// anything.
+func (a *App) findTV(ctx context.Context) bool {
+	found := cast.Discover(ctx, 2*time.Second)
 	a.mu.Lock()
 	cur := a.set.TV
 	a.mu.Unlock()
-	for _, d := range found {
-		if cur.Addr == "" && len(found) == 1 || d.Name == cur.Name && d.Addr != cur.Addr {
-			a.update(func(s *settings) { s.TV = d })
-		}
+	d, ok := cur.Match(found)
+	if cur.Addr == "" && len(found) == 1 {
+		d, ok = found[0], true
 	}
+	if !ok {
+		return false
+	}
+	if d.MAC = cast.HardwareAddr(d.Addr); d.MAC == "" {
+		d.MAC = cur.MAC
+	}
+	if d == cur {
+		return false
+	}
+	a.update(func(s *settings) { s.TV = d })
+	return d.Addr != cur.Addr
 }
 
 func (a *App) scanLoop() {
@@ -525,6 +546,7 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		Addr   string  `json:"addr"`
 		Folder string  `json:"folder"`
 		Link   string  `json:"link"`
+		Pin    string  `json:"pin"`
 		File   []byte  `json:"file"` // a .torrent file
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&in); err != nil {
@@ -600,7 +622,20 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 			err = e
 			break
 		}
-		err = p.choose(cast.Device{Name: in.Name, Addr: in.Addr})
+		err = p.choose(cast.Device{Name: in.Name, Addr: in.Addr, ID: in.ID})
+	case "power":
+		pair, e := p.power()
+		reply(w, map[string]bool{"ok": true, "pair": pair}, e)
+		return
+	case "wake":
+		mac, e := net.ParseMAC(strings.TrimSpace(in.Addr))
+		if e != nil || len(mac) != 6 {
+			err = errors.New("the address looks like 12:34:56:78:9A:BC")
+			break
+		}
+		a.update(func(s *settings) { s.TV.MAC = mac.String() })
+	case "pair":
+		err = p.pair(in.Pin)
 	case "prepare":
 		err = a.prepare(in.ID)
 	case "unprepare":

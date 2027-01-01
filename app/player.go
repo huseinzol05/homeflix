@@ -19,21 +19,43 @@ import (
 
 	"github.com/huseinzol05/homeflix/cast"
 	"github.com/huseinzol05/homeflix/media"
+	"github.com/huseinzol05/homeflix/philips"
 )
 
 // session is one movie on the TV.
 type session struct {
 	movie *media.Movie
 	token string
-	file  string  // the file to send as it is, or "" to convert
-	base  float64 // where the stream starts in the movie
-	sub   int     // subtitle index, -1 for none
-	sync  int     // milliseconds the sound is moved
-	width int     // widest picture to send
+	file  string      // the file to send as it is, or "" to convert
+	live  *media.Live // the conversion, when it can look like a file
+	base  float64     // where the stream starts in the movie
+	sub   int         // subtitle index, -1 for none
+	sync  int         // milliseconds the sound is moved
+	width int         // widest picture to send
 	rate  float64
 	pos   float64
 	tries int // restarts since it last played well
 	good  int // seconds played since the last start
+}
+
+// whole reports whether the TV got a file it can move around in.
+func (x *session) whole() bool { return x.file != "" || x.live != nil }
+
+// closeLive ends the conversions, except the one of x.
+func (p *player) closeLive(x *session) {
+	p.mu.Lock()
+	old, left := p.lives, []*media.Live(nil)
+	if x != nil && x.live != nil {
+		left = append(left, x.live)
+	}
+	p.lives = left
+	p.mu.Unlock()
+	for _, l := range old {
+		if x == nil || l != x.live {
+			l.Close()
+			p.app.live.Add(-1)
+		}
+	}
 }
 
 // turnTo makes x a session for another episode, with the same kind of subtitles.
@@ -64,6 +86,10 @@ type player struct {
 	err    string
 	note   string
 	server net.Listener
+	lives  []*media.Live // not closed yet
+
+	pairing *philips.Pairing // waiting for the PIN
+	pairTV  cast.Device
 }
 
 // PlayerState is what the page shows.
@@ -107,24 +133,57 @@ func (p *player) connect(ctx context.Context) (*cast.Client, error) {
 	c := p.client
 	p.mu.Unlock()
 	if c != nil {
-		select {
-		case <-c.Done():
-		default:
+		// The TV may have been switched off since.
+		quick, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := c.Refresh(quick)
+		cancel()
+		if err == nil {
 			return c, nil
 		}
+		c.Close()
 	}
-	addr := p.app.tv()
-	if addr == "" {
+	if p.app.tv().Addr == "" && !p.app.findTV(ctx) {
 		return nil, errors.New("choose a TV first")
 	}
-	c, err := cast.Dial(ctx, addr)
+	c, err := dialTV(ctx, p.app.tv().Addr)
+	if err != nil && p.app.findTV(ctx) { // it has a new address
+		c, err = dialTV(ctx, p.app.tv().Addr)
+	}
+	if tv := p.app.tv(); err != nil && tv.MAC != "" {
+		p.mu.Lock()
+		before := p.busy
+		p.busy = "Switching the TV on"
+		p.mu.Unlock()
+		quick, cancel := context.WithTimeout(ctx, 30*time.Second)
+		if err = cast.Wake(quick, tv.MAC, tv.Addr); err == nil {
+			// It answers a little before it is ready.
+			for c, err = dialTV(quick, tv.Addr); err != nil && quick.Err() == nil; c, err = dialTV(quick, tv.Addr) {
+				time.Sleep(time.Second)
+			}
+		}
+		cancel()
+		p.setBusy(before)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("the TV does not answer; is it on? (%w)", err)
+		log.Printf("no answer from the TV: %v", err)
+		if p.app.tv().MAC == "" {
+			return nil, errors.New("the TV is off. To switch it on from here, type its Wi-Fi address in the TV window at the top right")
+		}
+		return nil, errors.New("the TV is off and could not be switched on from here. Switch it on with its remote, and allow waking over Wi-Fi in its network settings for next time")
+	}
+	if mac := cast.HardwareAddr(p.app.tv().Addr); mac != "" && mac != p.app.tv().MAC {
+		p.app.update(func(s *settings) { s.TV.MAC = mac })
 	}
 	p.mu.Lock()
 	p.client = c
 	p.mu.Unlock()
 	return c, nil
+}
+
+func dialTV(ctx context.Context, addr string) (*cast.Client, error) {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	return cast.Dial(ctx, addr)
 }
 
 func (p *player) disconnect() {
@@ -147,7 +206,7 @@ func (p *player) do(busy string, f func(context.Context) error) error {
 
 // locked is do for callers that hold p.op.
 func (p *player) locked(busy string, f func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	defer cancel()
 	p.setBusy(busy)
 	err := f(ctx)
@@ -178,20 +237,34 @@ func (p *player) load(ctx context.Context, x *session) error {
 	if err != nil {
 		return err
 	}
-	host, err := p.listen(p.app.tv())
+	host, err := p.listen(p.app.tv().Addr)
 	if err != nil {
 		return err
 	}
 	b := make([]byte, 12)
 	rand.Read(b)
 	x.pos, x.width = x.movie.OnFrame(x.pos), p.app.width()
-	x.token, x.base, x.file, x.good = hex.EncodeToString(b), x.pos, "", 0
+	x.token, x.base, x.file, x.live, x.good = hex.EncodeToString(b), x.pos, "", nil, 0
 	start := 0.0
 	if x.sync == 0 {
 		if prepared := media.PreparedPath(x.movie, p.app.preparedDir(), x.width); exists(prepared) {
 			x.file = prepared
 		} else if x.movie.Direct && x.movie.Width <= x.width {
 			x.file = x.movie.Path
+		}
+	}
+	if x.file == "" && x.tries < 2 { // a plain stream is the way out if this fails
+		quick, cancel := context.WithTimeout(ctx, 15*time.Second)
+		l, err := media.NewLive(quick, x.movie, x.sync, x.width, x.pos, p.app.liveDir())
+		cancel()
+		if err != nil {
+			log.Printf("sending a plain stream: %v", err)
+		} else {
+			x.live = l
+			p.app.live.Add(1)
+			p.mu.Lock()
+			p.lives = append(p.lives, l)
+			p.mu.Unlock()
 		}
 	}
 	note := ""
@@ -203,7 +276,7 @@ func (p *player) load(ctx context.Context, x *session) error {
 	p.mu.Lock()
 	p.note = note
 	p.mu.Unlock()
-	if x.file != "" {
+	if x.whole() {
 		x.base, start = 0, x.pos
 	}
 	m := cast.Media{URL: fmt.Sprintf("http://%s/%s/movie.mp4", host, x.token), ContentType: "video/mp4", Title: x.movie.Title, Start: start}
@@ -253,7 +326,7 @@ func (p *player) load(ctx context.Context, x *session) error {
 	if x.rate != 1 {
 		c.Rate(ctx, x.rate)
 	}
-	log.Printf("playing %q from %.0fs after %.1fs (converted: %t)", x.movie.Title, x.pos, time.Since(asked).Seconds(), x.file == "")
+	log.Printf("playing %q from %.0fs after %.1fs (converted: %t, skips on the TV: %t)", x.movie.Title, x.pos, time.Since(asked).Seconds(), x.file == "", x.whole())
 	return nil
 }
 
@@ -287,7 +360,7 @@ func (p *player) change(busy string, f func(ctx context.Context, c *cast.Client,
 func (p *player) seek(t float64) error {
 	return p.change("Moving", func(ctx context.Context, c *cast.Client, x *session) (bool, error) {
 		x.pos = min(max(t, 0), max(x.movie.Duration-2, 0))
-		if x.file == "" {
+		if !x.whole() {
 			return true, nil
 		}
 		return false, c.Seek(ctx, x.pos)
@@ -345,7 +418,15 @@ func (p *player) watch() {
 				awake = nil
 			}
 		}
-		if x == nil || c == nil || !p.op.TryLock() {
+		if !p.op.TryLock() {
+			continue
+		}
+		p.mu.Lock()
+		c, x = p.client, p.sess // a command may have changed them
+		p.mu.Unlock()
+		p.closeLive(x)
+		if x == nil || c == nil {
+			p.op.Unlock()
 			continue
 		}
 		p.follow(c, x, i%10 == 0)
@@ -427,6 +508,9 @@ func (p *player) choose(d cast.Device) error {
 			return errors.New("stop the movie first")
 		}
 		p.disconnect()
+		if old := p.app.tv(); old.ID != "" && old.ID == d.ID {
+			d.MAC = old.MAC
+		}
 		p.app.update(func(s *settings) { s.TV = d })
 		return nil
 	})
@@ -454,6 +538,22 @@ func (p *player) listen(tv string) (string, error) {
 	}
 	go (&http.Server{Handler: http.HandlerFunc(p.serveTV), ReadHeaderTimeout: 10 * time.Second}).Serve(p.server)
 	return p.server.Addr().String(), nil
+}
+
+// Verbose logs what the TV asks for.
+var Verbose bool
+
+type counted struct {
+	http.ResponseWriter
+	n    int64
+	code int
+}
+
+func (c *counted) WriteHeader(code int) { c.code = code; c.ResponseWriter.WriteHeader(code) }
+func (c *counted) Write(b []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(b)
+	c.n += int64(n)
+	return n, err
 }
 
 // serveTV answers only for the movie that is playing, under a random address.
@@ -492,12 +592,26 @@ func (p *player) serveTV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp4")
+	if Verbose {
+		c, began := &counted{ResponseWriter: w}, time.Now()
+		log.Printf("TV asks %s %q", r.Method, r.Header.Get("Range"))
+		defer func() {
+			log.Printf("TV got %d, %d bytes of %q in %.1fs", c.code, c.n, r.Header.Get("Range"), time.Since(began).Seconds())
+		}()
+		w = c
+	}
 	if x.file != "" {
 		f, err := os.Open(x.file)
 		if err != nil {
 			http.Error(w, "the movie file is gone", 404)
 			return
 		}
+		defer f.Close()
+		http.ServeContent(w, r, "", time.Time{}, f)
+		return
+	}
+	if x.live != nil {
+		f := x.live.Open(r.Context())
 		defer f.Close()
 		http.ServeContent(w, r, "", time.Time{}, f)
 		return
@@ -518,5 +632,7 @@ func (p *player) serveTV(w http.ResponseWriter, r *http.Request) {
 }
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+func (a *App) liveDir() string { return filepath.Join(a.cache, "live") }
 
 func (a *App) preparedDir() string { return filepath.Join(a.dir, "prepared") }

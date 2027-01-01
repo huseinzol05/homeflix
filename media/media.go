@@ -40,6 +40,7 @@ type Movie struct {
 	Height   int        `json:"height"`
 	HDR      bool       `json:"hdr"`
 	FPS      float64    `json:"fps"`
+	Rate     string     `json:"-"`      // FPS as ffmpeg writes it, such as 24000/1001
 	Direct   bool       `json:"direct"` // the TV can play the file as it is
 	Subs     []Subtitle `json:"subs"`
 	Remote   bool       `json:"remote"` // in a cloud folder, so reading all of it is slow
@@ -206,7 +207,7 @@ func (m *Movie) probe(ctx context.Context) error {
 			if a, b, ok := strings.Cut(s.Rate, "/"); ok {
 				n, _ := strconv.ParseFloat(a, 64)
 				if d, _ := strconv.ParseFloat(b, 64); d > 0 {
-					m.FPS = n / d
+					m.FPS, m.Rate = n/d, s.Rate
 				}
 			}
 			m.HDR = s.Transfer == "smpte2084" || s.Transfer == "arib-std-b67"
@@ -309,6 +310,16 @@ func Args(m *Movie, start float64, syncMS, width int) []string {
 	return append(a, "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
 }
 
+func bitRate(width int) int {
+	switch {
+	case width > 2000:
+		return 12_000_000
+	case width > 1300:
+		return 8_000_000
+	}
+	return 4_000_000
+}
+
 func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 	a := append([]string{}, in...)
 	if start > 0 {
@@ -330,15 +341,8 @@ func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 	} else if sync < 0 {
 		af += fmt.Sprintf(",atrim=start=%.6f,asetpts=PTS-STARTPTS", -sync)
 	}
-	rate := "4M"
-	switch {
-	case width > 2000:
-		rate = "12M"
-	case width > 1300:
-		rate = "8M"
-	}
 	return append(append(a, input(m.Path)...), "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-map_chapters", "-1",
-		"-vf", vf, "-c:v", "hevc_videotoolbox", "-b:v", rate, "-tag:v", "hvc1", "-g", "48",
+		"-vf", vf, "-c:v", "hevc_videotoolbox", "-b:v", strconv.Itoa(bitRate(width)), "-tag:v", "hvc1", "-g", "48",
 		"-af", af, "-c:a", "aac", "-ac", "2", "-b:a", "224k", "-max_muxing_queue_size", "4096")
 }
 

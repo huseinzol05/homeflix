@@ -19,6 +19,7 @@ import (
 func main() {
 	port := flag.Int("port", 8484, "port of the page")
 	open := flag.Bool("open", true, "open the page in the browser")
+	flag.BoolVar(&app.Verbose, "v", false, "log what the TV asks for")
 	flag.Parse()
 	for _, tool := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(tool); err != nil {

@@ -18,6 +18,8 @@ import (
 type Device struct {
 	Name string `json:"name"`
 	Addr string `json:"addr"`
+	ID   string `json:"id"`  // stays the same when the address changes
+	MAC  string `json:"mac"` // of its network card, to wake it up
 }
 
 // Discover looks for Cast devices on every network this computer is on.
@@ -37,9 +39,9 @@ func Discover(ctx context.Context, wait time.Duration) []Device {
 		go func() {
 			defer wg.Done()
 			for host, location := range search(n.IP, wait) {
-				if name := friendlyName(ctx, location); name != "" {
+				if name, id := describe(ctx, location); name != "" {
 					mu.Lock()
-					found[host] = Device{Name: name, Addr: net.JoinHostPort(host, "8009")}
+					found[host] = Device{Name: name, Addr: net.JoinHostPort(host, "8009"), ID: id}
 					mu.Unlock()
 				}
 			}
@@ -84,21 +86,40 @@ func search(ip net.IP, wait time.Duration) map[string]string {
 	}
 }
 
-func friendlyName(ctx context.Context, location string) string {
+func describe(ctx context.Context, location string) (name, id string) {
 	req, err := http.NewRequestWithContext(ctx, "GET", location, nil)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	r, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer r.Body.Close()
 	var d struct {
 		Name string `xml:"device>friendlyName"`
+		ID   string `xml:"device>UDN"`
 	}
 	if xml.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&d) != nil {
-		return ""
+		return "", ""
 	}
-	return d.Name
+	return d.Name, d.ID
+}
+
+// Match finds the device d again among those on the network now: by its ID, or
+// by its name when the ID is not known and only one has that name.
+func (d Device) Match(now []Device) (Device, bool) {
+	var same []Device
+	for _, n := range now {
+		if d.ID != "" && n.ID == d.ID {
+			return n, true
+		}
+		if n.Name == d.Name && (d.ID == "" || n.ID == "") {
+			same = append(same, n)
+		}
+	}
+	if len(same) == 1 {
+		return same[0], true
+	}
+	return Device{}, false
 }

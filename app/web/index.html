@@ -79,7 +79,7 @@ select{display:none}
 .box{margin-top:22px;padding:16px;border:1px solid var(--line);border-radius:6px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .box p{flex:1 1 300px;color:var(--dim)}.box strong{display:block;color:#fff}
 .path{margin-top:18px;color:#999;font-size:14px;overflow-wrap:anywhere}
-#addform{display:flex;gap:10px;margin-top:18px}#link{flex:1;height:48px;padding:0 16px;background:#2a2a2a;border:1px solid #555;border-radius:4px}
+:is(#addform,#pinform,#wakeform):not([hidden]){display:flex;gap:10px;margin-top:18px}:is(#link,#pin,#wake){flex:1;height:48px;padding:0 16px;background:#2a2a2a;border:1px solid #555;border-radius:4px}
 .hint{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;color:var(--dim);font-size:14px;margin-top:4px}.text{text-decoration:underline;text-underline-offset:3px;color:#fff;padding:0}.text:hover{color:var(--dim)}
 .job{display:grid;grid-template-columns:1fr auto;gap:0 16px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}.job strong{display:block;overflow-wrap:anywhere;line-height:1.35}
 .job small{display:block;color:var(--dim);font-size:14px;margin-top:4px;font-variant-numeric:tabular-nums}.job small.bad{color:#ff9a9f}.job .bar{grid-column:1/-1;margin-top:10px;border-radius:2px;overflow:hidden}
@@ -98,13 +98,14 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 .body .pick{width:100%;max-width:340px;margin-top:8px}
 .ctl .vol{display:flex;align-items:center;gap:8px;width:140px;margin-left:10px}
 #toast{position:fixed;z-index:9;left:50%;bottom:150px;transform:translateX(-50%);max-width:calc(100vw - 32px);padding:12px 18px;border-radius:4px;background:#fff;color:#000}
-@media(max-width:620px){.top span:last-child{display:none}#addform{flex-wrap:wrap}#hero{padding-bottom:70px}.ctl .vol{width:100px}}
+@media(max-width:620px){.top span:last-child{display:none}:is(#addform,#pinform,#wakeform){flex-wrap:wrap}#hero{padding-bottom:70px}.ctl .vol{width:100px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <svg hidden>
 <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></symbol>
+<symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
 <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
 <symbol id="i-stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol>
 <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16m-1 6h2v7h-2zm0-3h2v2h-2z"/></symbol>
@@ -120,6 +121,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
   <input id="search" type="search" placeholder="Search movies" aria-label="Search movies">
   <button class="top" id="downs"><svg><use href="#i-get"/></svg><span id="downtext">Downloads</span></button>
   <button class="top" id="settings"><span class="dot" id="dot"></span><svg><use href="#i-tv"/></svg><span id="tvname">Choose a TV</span></button>
+  <button class="top" id="power" aria-label="Switch the TV on or off" title="Switch the TV on or off"><svg><use href="#i-power"/></svg></button>
 </header>
 
 <main>
@@ -148,9 +150,18 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
   <div class="body" style="padding-top:20px"><button class="close" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button>
     <h2 id="stitle">TV and folders</h2>
     <label class="f">TVs on this network</label><ul class="list" id="tvs"></ul>
+    <form id="wakeform"><input id="wake" aria-label="Wi-Fi address of the TV" placeholder="Wi-Fi (MAC) address of the TV, to switch it on from here" autocomplete="off" spellcheck="false"><button class="btn">Save</button></form>
     <label class="f">Movie folders</label><ul class="list" id="folders"></ul>
     <label class="f">Google Drive</label><ul class="list"><li><span id="gtext"></span></li></ul>
     <div class="row-btn" style="margin-top:16px"><button class="btn" id="addfolder">Add a folder</button><button class="btn" id="rescan">Look for new movies</button></div>
+  </div>
+</dialog>
+
+<dialog id="pair" aria-labelledby="ptitle">
+  <div class="body" style="padding-top:20px"><button class="close" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button>
+    <h2 id="ptitle">Pair with your TV</h2>
+    <p class="hint">Your TV shows a PIN now. Type it here. This is needed only once.</p>
+    <form id="pinform"><input id="pin" aria-label="PIN on the TV" inputmode="numeric" maxlength="8" autocomplete="off"><button class="btn main">Pair</button></form>
   </div>
 </dialog>
 
@@ -198,7 +209,7 @@ async function get(u){const r=await fetch(u);if(!r.ok)throw Error((await r.json(
 async function post(a,body={}){
   try{const r=await fetch('/api/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(!r.ok){const e=(await r.json().catch(()=>({}))).error||'That did not work';lastErr=e;toast(e);return false}
-    return true}catch{toast('Homeflix is not running. Start it again with the homeflix command.');return false}
+    return await r.json()}catch{toast('Homeflix is not running. Start it again with the homeflix command.');return false}
   finally{tick()}
 }
 const pref=()=>localStorage.getItem('sub')||'';
@@ -377,6 +388,7 @@ async function setup(){
   if(!$('setup').open)$('setup').showModal();
   drawDrive();
   $('folders').innerHTML=lib.folders.map(f=>`<li><span>${esc(f)}</span><button data-f="${esc(f)}">Remove</button></li>`).join('');
+  $('wake').value=st?.tv.mac||'';$('wakeform').hidden=!st?.tv.addr;
   $('tvs').innerHTML='<li>Looking for TVs…</li>';
   try{const l=await get('/api/tvs');
     $('tvs').innerHTML=l.map((t,i)=>`<li><span>${esc(t.name)}</span><button data-i="${i}">${t.addr===st?.tv.addr?'In use':'Use this TV'}</button></li>`).join('')||'<li>No TV found. Turn it on and check that it is on the same network.</li>';
@@ -391,7 +403,16 @@ $('rescan').onclick=()=>{post('rescan');$('setup').close();toast('Looking for ne
 $('sync').innerHTML=[-500,-300,-200,-150,-100,-50,0,50,100,150,200,300,500].map(v=>`<option value="${v}">${v?'Sound '+Math.abs(v)+' ms '+(v<0?'earlier':'later'):'Sound in sync'}</option>`).join('');
 $('seek').oninput=()=>{drag=true;$('t0').textContent=clock($('seek').value)};
 $('seek').onchange=()=>{post('seek',{value:+$('seek').value}).then(()=>drag=false)};
-$('back').onclick=()=>post('seek',{value:st.player.time-10});$('fwd').onclick=()=>post('seek',{value:st.player.time+30});
+$('back').onclick=()=>hop(-10);$('fwd').onclick=()=>hop(30);
+$('power').onclick=async()=>{const b=$('power');b.disabled=true;try{const r=await post('power');if(r?.pair){$('pin').value='';$('pair').showModal();$('pin').focus()}}finally{b.disabled=false}};
+$('wakeform').onsubmit=async e=>{e.preventDefault();if(await post('wake',{addr:$('wake').value}))toast('Saved. Homeflix can switch the TV on now.')};
+$('pinform').onsubmit=async e=>{e.preventDefault();if(await post('pair',{pin:$('pin').value.trim()})){$('pair').close();toast('Paired. The power button now switches the TV off.')}};
+// Quick presses add up to one skip.
+let hopT,volT;
+function hop(d){const p=st.player;if(!drag){drag=true;$('seek').value=p.time}
+  const t=Math.min(Math.max(+$('seek').value+d,0),+$('seek').max);$('seek').value=t;$('t0').textContent=clock(t);
+  clearTimeout(hopT);hopT=setTimeout(()=>post('seek',{value:t}).finally(()=>drag=false),450)}
+function louder(d){volDrag=true;$('vol').value=+$('vol').value+d;clearTimeout(volT);volT=setTimeout(()=>post('volume',{value:$('vol').value/100}).finally(()=>volDrag=false),250)}
 $('next').onclick=()=>post('next').then(load);$('toggle').onclick=()=>post(st.player.state==='PAUSED'?'resume':'pause');$('stop').onclick=()=>post('stop').then(load);
 $('vol').oninput=()=>volDrag=true;$('vol').onchange=()=>post('volume',{value:$('vol').value/100}).then(()=>volDrag=false);
 $('rate').onchange=()=>post('rate',{value:+$('rate').value});$('quality').onchange=()=>post('quality',{value:+$('quality').value}).then(load);$('sync').onchange=()=>post('sync',{value:+$('sync').value});
@@ -457,7 +478,16 @@ function drawNow(){
 }
 async function tick(){try{st=await get('/api/state');drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}
 async function load(){try{const l=await get('/api/library'),k=JSON.stringify(l);if(k!==lastLib){lastLib=k;lib=l;draw();if($('detail').open&&openShow){if(shows.get(openShow)?.now.id!==open)showShow(openShow,+$('season').value);else drawEpisodes()}if($('setup').open)drawDrive()}}catch{}}
-addEventListener('keydown',e=>{if(e.code==='Space'&&st?.player.movie&&!st.player.busy&&!/INPUT|SELECT|BUTTON/.test(e.target.tagName)){e.preventDefault();$('toggle').click()}});
+addEventListener('keydown',e=>{
+  const t=e.target,p=st?.player;
+  if(!p?.movie||p.busy&&p.busy!=='Moving'||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||document.querySelector('dialog[open]')||t.closest?.('[popover]')||t.tagName==='INPUT'&&t.type!=='range')return;
+  const k=e.key;
+  if(k===' '){if(t.tagName==='BUTTON')return;$('toggle').click()}
+  else if(k==='ArrowLeft')hop(-10);else if(k==='ArrowRight')hop(10);
+  else if(k==='ArrowUp'&&t===$('vol'))louder(5);else if(k==='ArrowDown'&&t===$('vol'))louder(-5);
+  else return;
+  e.preventDefault();
+});
 load();tick();loadJobs();setInterval(tick,1000);setInterval(load,5000);setInterval(()=>{if($('downloads').open||jobs.items.some(j=>!j.done&&!j.paused))loadJobs()},1000);
 }
 </script>

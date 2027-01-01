@@ -24,10 +24,19 @@ The page opens at http://localhost:8484. It lists videos over 100 MB from Downlo
 ## How it plays
 
 - A file the TV can play (8-bit H.264 or HEVC in MP4, stereo) is sent as it is.
-- Anything else is converted while you watch. To skip, use the page: each skip starts a new stream at that point, which takes about a second. Skipping with the TV remote does not work yet and starts the stream again.
-- **Prepare for TV** converts the whole movie first. The TV then gets a normal file, which its remote should be able to skip in.
+- Anything else is converted while you watch. To the TV it looks like a finished file, so you can skip with the TV's own remote as well as on the page. A skip takes about a second.
+- **Prepare for TV** converts the whole movie first, for a computer that is too slow to do it while you watch.
 
 Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with the same name next to it. Picture subtitles (PGS, VobSub) are not supported.
+
+On the page, the space bar pauses, and the left and right arrows skip 10 seconds. Quick presses add up to one skip.
+
+## Your TV
+
+TVs on your network are found by themselves, and the only one is chosen for you. Homeflix remembers the TV by its own ID, so it finds it again when your router gives it another address.
+
+- **Switching it on:** pressing play wakes a TV that is off, with Wake-on-LAN. This needs the Wi-Fi (MAC) address of the TV, which macOS does not let apps look up: type it once in the TV window at the top right. Waking over Wi-Fi also has to be allowed in the TV's settings.
+- **Switching it off:** the power button at the top works with Philips Android TVs. The first time, the TV shows a PIN to type on the page. The key it gives is kept on your Mac, readable only by you.
 
 ## Shows
 
