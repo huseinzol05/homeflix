@@ -1,0 +1,515 @@
+// Package app is the Homeflix web page and its server.
+package app
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"homeflix/cast"
+	"homeflix/media"
+)
+
+//go:embed web/index.html
+var page []byte
+
+type settings struct {
+	Folders  []string           `json:"folders"`
+	TV       cast.Device        `json:"tv"`
+	SyncMS   int                `json:"syncMs"`
+	Progress map[string]float64 `json:"progress"`
+	Watched  map[string]int64   `json:"watched"` // when each movie was last played
+}
+
+// App holds the library and the player.
+type App struct {
+	dir, cache string
+	live       atomic.Int32 // conversions running for the TV
+	player     *player
+	rescan     chan struct{}
+
+	mu       sync.Mutex
+	set      settings
+	movies   []*media.Movie
+	scanning bool
+	prep     prep
+	queue    []string
+}
+
+type prep struct {
+	ID      string  `json:"id"`
+	Done    float64 `json:"done"` // 0 to 1
+	Waiting bool    `json:"waiting"`
+	Error   string  `json:"error"`
+	cancel  context.CancelFunc
+}
+
+// New loads the settings and starts reading the library.
+func New() (*App, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	a := &App{dir: filepath.Join(home, "Library/Application Support/Homeflix"), cache: filepath.Join(home, "Library/Caches/Homeflix"), rescan: make(chan struct{}, 1)}
+	for _, d := range []string{a.dir, a.cache, a.preparedDir()} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	if b, err := os.ReadFile(a.settingsPath()); err == nil {
+		if err := json.Unmarshal(b, &a.set); err != nil {
+			return nil, fmt.Errorf("%s: %w", a.settingsPath(), err)
+		}
+	}
+	if len(a.set.Folders) == 0 {
+		a.set.Folders = []string{filepath.Join(home, "Downloads"), filepath.Join(home, "Movies"), filepath.Join(home, "Desktop")}
+	}
+	if a.set.Progress == nil {
+		a.set.Progress = map[string]float64{}
+	}
+	if a.set.Watched == nil {
+		a.set.Watched = map[string]int64{}
+	}
+	a.player = &player{app: a}
+	go a.scanLoop()
+	go a.player.watch()
+	go a.prepareLoop()
+	go a.findTV()
+	return a, nil
+}
+
+func (a *App) settingsPath() string { return filepath.Join(a.dir, "settings.json") }
+func (a *App) cacheDir() string     { return a.cache }
+func (a *App) tv() string           { a.mu.Lock(); defer a.mu.Unlock(); return a.set.TV.Addr }
+func (a *App) sync() int            { a.mu.Lock(); defer a.mu.Unlock(); return a.set.SyncMS }
+
+// update changes the settings and saves them.
+func (a *App) update(f func(*settings)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	f(&a.set)
+	b, _ := json.MarshalIndent(a.set, "", "  ")
+	tmp := a.settingsPath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		log.Print(err)
+		return
+	}
+	if err := os.Rename(tmp, a.settingsPath()); err != nil {
+		log.Print(err)
+	}
+}
+
+func (a *App) setProgress(id string, pos float64) {
+	a.update(func(s *settings) {
+		s.Progress[id] = pos
+		s.Watched[id] = time.Now().Unix()
+	})
+}
+
+// findTV takes the only TV on the network when none was chosen, and follows the
+// chosen one when its address changes.
+func (a *App) findTV() {
+	found := cast.Discover(context.Background(), 2*time.Second)
+	a.mu.Lock()
+	cur := a.set.TV
+	a.mu.Unlock()
+	for _, d := range found {
+		if cur.Addr == "" && len(found) == 1 || d.Name == cur.Name && d.Addr != cur.Addr {
+			a.update(func(s *settings) { s.TV = d })
+		}
+	}
+}
+
+func (a *App) scanLoop() {
+	t := time.NewTicker(5 * time.Minute)
+	for {
+		a.scan()
+		select {
+		case <-t.C:
+		case <-a.rescan:
+		}
+	}
+}
+
+func (a *App) scan() {
+	a.mu.Lock()
+	a.scanning = true
+	folders := append([]string{}, a.set.Folders...)
+	known := map[string]*media.Movie{}
+	for _, m := range a.movies {
+		known[m.Path] = m
+	}
+	a.mu.Unlock()
+	list := []*media.Movie{}
+	for _, p := range media.Find(folders) {
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		m := known[p]
+		if m == nil || m.Size != st.Size() || m.Modified != st.ModTime().Unix() {
+			if m, err = media.Probe(context.Background(), p); err != nil {
+				log.Print(err) // often a download that is not finished
+				continue
+			}
+		}
+		list = append(list, m)
+	}
+	a.mu.Lock()
+	a.movies, a.scanning = list, false
+	a.mu.Unlock()
+}
+
+func (a *App) movie(id string) *media.Movie {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, m := range a.movies {
+		if m.ID == id {
+			return m
+		}
+	}
+	return nil
+}
+
+// prepareLoop converts queued movies one by one and holds while the TV needs the
+// video hardware for a live stream.
+func (a *App) prepareLoop() {
+	for ; ; time.Sleep(time.Second) {
+		a.mu.Lock()
+		if len(a.queue) == 0 {
+			a.mu.Unlock()
+			continue
+		}
+		id := a.queue[0]
+		a.queue = a.queue[1:]
+		a.mu.Unlock()
+		m := a.movie(id)
+		if m == nil {
+			continue
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		a.mu.Lock()
+		a.prep = prep{ID: id, cancel: cancel}
+		a.mu.Unlock()
+		finished := make(chan struct{})
+		err := media.Prepare(ctx, m, a.preparedDir(), func(proc *os.Process) {
+			go a.holdWhileLive(proc, finished)
+		}, func(sec float64) {
+			a.mu.Lock()
+			a.prep.Done = sec / max(m.Duration, 1)
+			a.mu.Unlock()
+		})
+		close(finished)
+		cancel()
+		a.mu.Lock()
+		a.prep = prep{}
+		if err != nil && !errors.Is(err, context.Canceled) {
+			a.prep.Error = err.Error()
+		}
+		a.mu.Unlock()
+	}
+}
+
+func (a *App) holdWhileLive(proc *os.Process, finished <-chan struct{}) {
+	held := false
+	for {
+		select {
+		case <-finished:
+			return
+		case <-time.After(300 * time.Millisecond):
+		}
+		if live := a.live.Load() > 0; live != held {
+			sig := syscall.SIGCONT
+			if live {
+				sig = syscall.SIGSTOP
+			}
+			if proc.Signal(sig) != nil {
+				return
+			}
+			held = live
+			a.mu.Lock()
+			a.prep.Waiting = held
+			a.mu.Unlock()
+		}
+	}
+}
+
+func (a *App) prepare(id string) error {
+	m := a.movie(id)
+	if m == nil {
+		return errors.New("that movie is gone")
+	}
+	need := uint64(m.Duration*12.3e6/8) * 2 // ffmpeg rewrites the file at the end
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(a.preparedDir(), &fs); err == nil && fs.Bavail*uint64(fs.Bsize) < need+5<<30 {
+		return fmt.Errorf("not enough disk space: this needs up to %d GB free", (need+5<<30)>>30)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.prep.ID == id {
+		return nil
+	}
+	for _, q := range a.queue {
+		if q == id {
+			return nil
+		}
+	}
+	a.queue = append(a.queue, id)
+	return nil
+}
+
+func (a *App) unprepare(id string) error {
+	a.mu.Lock()
+	if a.prep.ID == id {
+		a.prep.cancel()
+	}
+	for i, q := range a.queue {
+		if q == id {
+			a.queue = append(a.queue[:i:i], a.queue[i+1:]...)
+			break
+		}
+	}
+	a.mu.Unlock()
+	m := a.movie(id)
+	if m == nil {
+		return nil
+	}
+	if s := a.player.state(); s.Movie == id {
+		return errors.New("stop the movie first")
+	}
+	if err := os.Remove(media.PreparedPath(m, a.preparedDir())); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+type card struct {
+	*media.Movie
+	Folder   string  `json:"folder"`
+	Progress float64 `json:"progress"`
+	Watched  int64   `json:"watched"`
+	Prepared bool    `json:"prepared"`
+	Queued   bool    `json:"queued"`
+}
+
+// Handler serves the page and its API to this computer only.
+func (a *App) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+		w.Write(page)
+	})
+	mux.HandleFunc("GET /art/{id}", func(w http.ResponseWriter, r *http.Request) {
+		m := a.movie(r.PathValue("id"))
+		if m == nil {
+			http.NotFound(w, r)
+			return
+		}
+		path, err := a.art(r.Context(), m)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		w.Header().Set("Cache-Control", "max-age=86400")
+		http.ServeFile(w, r, path)
+	})
+	mux.HandleFunc("GET /api/library", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		cards := []card{}
+		for _, m := range a.movies {
+			c := card{Movie: m, Folder: filepath.Base(filepath.Dir(m.Path)), Progress: a.set.Progress[m.ID], Watched: a.set.Watched[m.ID], Prepared: exists(media.PreparedPath(m, a.preparedDir()))}
+			for _, q := range a.queue {
+				c.Queued = c.Queued || q == m.ID
+			}
+			cards = append(cards, c)
+		}
+		out := map[string]any{"movies": cards, "scanning": a.scanning, "folders": a.set.Folders}
+		a.mu.Unlock()
+		reply(w, out, nil)
+	})
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		s := a.player.state()
+		a.mu.Lock()
+		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS}
+		a.mu.Unlock()
+		reply(w, out, nil)
+	})
+	mux.HandleFunc("GET /api/tvs", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, cast.Discover(r.Context(), 2*time.Second), nil)
+	})
+	mux.HandleFunc("POST /api/{action}", a.action)
+	return local(mux)
+}
+
+var artGate = make(chan struct{}, 2)
+
+func (a *App) art(ctx context.Context, m *media.Movie) (string, error) {
+	artGate <- struct{}{}
+	defer func() { <-artGate }()
+	return media.Art(ctx, m, a.cache)
+}
+
+func (a *App) action(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID     string  `json:"id"`
+		Start  float64 `json:"start"`
+		Sub    int     `json:"sub"`
+		Value  float64 `json:"value"`
+		Name   string  `json:"name"`
+		Addr   string  `json:"addr"`
+		Folder string  `json:"folder"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
+		http.Error(w, "bad request", 400)
+		return
+	}
+	p := a.player
+	simple := func(f func(context.Context, *cast.Client) error) error {
+		return p.change("", func(ctx context.Context, c *cast.Client, _ *session) (bool, error) { return false, f(ctx, c) })
+	}
+	var err error
+	switch r.PathValue("action") {
+	case "play":
+		m := a.movie(in.ID)
+		if m == nil {
+			err = errors.New("that movie is gone")
+			break
+		}
+		err = p.play(m, in.Start, in.Sub)
+	case "pause":
+		err = simple(func(ctx context.Context, c *cast.Client) error { return c.Pause(ctx) })
+	case "resume":
+		err = simple(func(ctx context.Context, c *cast.Client) error { return c.Play(ctx) })
+	case "seek":
+		err = p.seek(in.Value)
+	case "stop":
+		err = p.stop()
+	case "volume":
+		err = simple(func(ctx context.Context, c *cast.Client) error { return c.SetVolume(ctx, in.Value) })
+	case "rate":
+		err = p.change("", func(ctx context.Context, c *cast.Client, x *session) (bool, error) {
+			x.rate = min(max(in.Value, 0.5), 2)
+			return false, c.Rate(ctx, x.rate)
+		})
+	case "subtitle":
+		err = p.change("Changing subtitles", func(_ context.Context, _ *cast.Client, x *session) (bool, error) {
+			if in.Sub < -1 || in.Sub >= len(x.movie.Subs) {
+				return false, errors.New("no such subtitle")
+			}
+			x.sub = in.Sub
+			return true, nil
+		})
+	case "sync":
+		ms := int(min(max(in.Value, -2000), 2000))
+		a.update(func(s *settings) { s.SyncMS = ms })
+		if p.state().Movie != "" {
+			err = p.change("Moving the sound", func(_ context.Context, _ *cast.Client, x *session) (bool, error) { x.sync = ms; return true, nil })
+		}
+	case "tv":
+		host, port, e := net.SplitHostPort(in.Addr)
+		if ip := net.ParseIP(host); e != nil || ip == nil || !ip.IsPrivate() {
+			err = errors.New("not a TV on this network")
+			break
+		}
+		if _, e := strconv.ParseUint(port, 10, 16); e != nil {
+			err = e
+			break
+		}
+		if p.state().Movie != "" {
+			err = errors.New("stop the movie first")
+			break
+		}
+		p.disconnect()
+		a.update(func(s *settings) { s.TV = cast.Device{Name: in.Name, Addr: in.Addr} })
+	case "prepare":
+		err = a.prepare(in.ID)
+	case "unprepare":
+		err = a.unprepare(in.ID)
+	case "rescan":
+		a.kick()
+	case "addfolder":
+		err = a.addFolder(r.Context())
+	case "removefolder":
+		a.update(func(s *settings) {
+			keep := []string{}
+			for _, f := range s.Folders {
+				if f != in.Folder {
+					keep = append(keep, f)
+				}
+			}
+			s.Folders = keep
+		})
+		a.kick()
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	reply(w, map[string]bool{"ok": true}, err)
+}
+
+func (a *App) kick() {
+	select {
+	case a.rescan <- struct{}{}:
+	default:
+	}
+}
+
+// addFolder asks with the Mac's own folder window.
+func (a *App) addFolder(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "osascript", "-e", `POSIX path of (choose folder with prompt "Choose a folder with movies")`).Output()
+	if err != nil {
+		return nil // cancelled
+	}
+	folder := filepath.Clean(strings.TrimSpace(string(out)))
+	a.update(func(s *settings) {
+		for _, f := range s.Folders {
+			if f == folder {
+				return
+			}
+		}
+		s.Folders = append(s.Folders, folder)
+	})
+	a.kick()
+	return nil
+}
+
+func reply(w http.ResponseWriter, v any, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		v = map[string]string{"error": err.Error()}
+	}
+	json.NewEncoder(w).Encode(v)
+}
+
+// local turns away other computers and other web pages open in the browser.
+func local(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		origin := r.Header.Get("Origin")
+		if host != "localhost" && host != "127.0.0.1" ||
+			r.Method != "GET" && (origin != "http://"+r.Host || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}

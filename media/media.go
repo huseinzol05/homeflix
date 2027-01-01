@@ -1,0 +1,412 @@
+// Package media finds movies on disk and prepares them for the TV with ffmpeg.
+package media
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// MinSize leaves out screen recordings and chat videos.
+const MinSize = 100 << 20
+
+var extensions = map[string]bool{".mp4": true, ".m4v": true, ".mov": true, ".mkv": true, ".avi": true, ".webm": true, ".ts": true, ".wmv": true, ".mpg": true, ".mpeg": true}
+
+// Movie is one video file.
+type Movie struct {
+	ID       string     `json:"id"`
+	Path     string     `json:"path"`
+	Size     int64      `json:"size"`
+	Modified int64      `json:"modified"`
+	Title    string     `json:"title"`
+	Year     int        `json:"year"`
+	Duration float64    `json:"duration"`
+	Width    int        `json:"width"`
+	Height   int        `json:"height"`
+	HDR      bool       `json:"hdr"`
+	Direct   bool       `json:"direct"` // the TV can play the file as it is
+	Subs     []Subtitle `json:"subs"`
+}
+
+// Subtitle is a text track inside the movie, or a file next to it.
+type Subtitle struct {
+	Label    string `json:"label"`
+	Language string `json:"language"`
+	Stream   int    `json:"stream"` // stream index in the movie, when Path is empty
+	Path     string `json:"path"`
+}
+
+// Find lists the video files under folders.
+func Find(folders []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, root := range folders {
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			name := d.Name()
+			if d.IsDir() {
+				depth := strings.Count(strings.TrimPrefix(p, root), string(filepath.Separator))
+				if p != root && (strings.HasPrefix(name, ".") || strings.HasSuffix(name, "library") || name == "node_modules" || depth > 5) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if strings.HasPrefix(name, ".") || !extensions[strings.ToLower(filepath.Ext(name))] || seen[p] {
+				return nil
+			}
+			if i, err := d.Info(); err == nil && i.Mode().IsRegular() && i.Size() >= MinSize {
+				seen[p] = true
+				out = append(out, p)
+			}
+			return nil
+		})
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ID names a file by its path.
+func ID(path string) string {
+	h := sha256.Sum256([]byte(path))
+	return hex.EncodeToString(h[:8])
+}
+
+var (
+	yearRE  = regexp.MustCompile(`^(19|20)\d\d$`)
+	junkRE  = regexp.MustCompile(`(?i)^(2160p|1080p|720p|480p|4k|uhd|web|webrip|web-dl|bluray|brrip|bdrip|dvdrip|hdrip|hdtv|x264|x265|h264|h265|hevc|10bit|aac.*|remastered|repack|extended|proper)$`)
+	splitRE = regexp.MustCompile(`[\s._()\[\]]+`)
+)
+
+// ParseName gets a title and year out of a file name such as
+// "The.Example.Movie.2024.1080p.WEB.x265.mkv".
+func ParseName(path string) (string, int) {
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	words := strings.FieldsFunc(splitRE.ReplaceAllString(base, " "), func(r rune) bool { return r == ' ' })
+	year, end := 0, len(words)
+	for i, w := range words {
+		if junkRE.MatchString(w) {
+			end = min(end, i)
+			break
+		}
+		// The last year before the format words counts: a title may start with one.
+		if i > 0 && yearRE.MatchString(w) {
+			year, _ = strconv.Atoi(w)
+			end = i
+		}
+	}
+	if end == 0 {
+		end = len(words)
+	}
+	return strings.Trim(strings.Join(words[:end], " "), " -"), year
+}
+
+type probe struct {
+	Streams []struct {
+		Index     int               `json:"index"`
+		Type      string            `json:"codec_type"`
+		Codec     string            `json:"codec_name"`
+		Width     int               `json:"width"`
+		Height    int               `json:"height"`
+		PixFmt    string            `json:"pix_fmt"`
+		Level     int               `json:"level"`
+		Transfer  string            `json:"color_transfer"`
+		Channels  int               `json:"channels"`
+		StartTime string            `json:"start_time"`
+		Tags      map[string]string `json:"tags"`
+		Disp      map[string]int    `json:"disposition"`
+	} `json:"streams"`
+	Format struct {
+		Name     string `json:"format_name"`
+		Duration string `json:"duration"`
+	} `json:"format"`
+}
+
+// Probe reads a movie's details.
+func Probe(ctx context.Context, path string) (*Movie, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", "file:"+path).Output()
+	if err != nil {
+		return nil, fmt.Errorf("ffprobe %s: %w", filepath.Base(path), err)
+	}
+	var p probe
+	if err := json.Unmarshal(out, &p); err != nil {
+		return nil, err
+	}
+	m := &Movie{ID: ID(path), Path: path, Size: st.Size(), Modified: st.ModTime().Unix(), Subs: []Subtitle{}}
+	m.Title, m.Year = ParseName(path)
+	m.Duration, _ = strconv.ParseFloat(p.Format.Duration, 64)
+	video, audio, direct := false, false, strings.Contains(p.Format.Name, "mp4")
+	var vStart, aStart float64
+	for _, s := range p.Streams {
+		start, _ := strconv.ParseFloat(s.StartTime, 64)
+		switch s.Type {
+		case "video":
+			if video || s.Disp["attached_pic"] == 1 {
+				continue
+			}
+			video, vStart = true, start
+			m.Width, m.Height = s.Width, s.Height
+			m.HDR = s.Transfer == "smpte2084" || s.Transfer == "arib-std-b67"
+			// Tested on the Philips TV: 8-bit H.264 and HEVC play, 10-bit HEVC does not.
+			direct = direct && (s.Codec == "h264" && s.Level <= 51 || s.Codec == "hevc") && (s.PixFmt == "yuv420p" || s.PixFmt == "yuvj420p")
+		case "audio":
+			if audio {
+				continue
+			}
+			audio, aStart = true, start
+			direct = direct && (s.Codec == "aac" || s.Codec == "mp3") && s.Channels <= 2
+		case "subtitle":
+			switch s.Codec {
+			case "subrip", "ass", "ssa", "mov_text", "webvtt", "text":
+				label := languageName(s.Tags["language"])
+				if t := s.Tags["title"]; t != "" {
+					label += " (" + t + ")"
+				}
+				m.Subs = append(m.Subs, Subtitle{Label: label, Language: s.Tags["language"], Stream: s.Index})
+			}
+		}
+	}
+	if !video {
+		return nil, fmt.Errorf("%s has no video", filepath.Base(path))
+	}
+	// Players differ in how they honour late-starting tracks; converting evens them out.
+	if d := vStart - aStart; audio && (d > 0.02 || d < -0.02) {
+		direct = false
+	}
+	m.Direct = direct
+	m.Subs = append(sidecars(path), m.Subs...)
+	return m, nil
+}
+
+func sidecars(path string) []Subtitle {
+	out := []Subtitle{}
+	stem := strings.ToLower(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	for _, e := range entries {
+		n := strings.ToLower(e.Name())
+		if x := filepath.Ext(n); (x == ".srt" || x == ".vtt" || x == ".ass") && strings.HasPrefix(n, stem) {
+			label := strings.Trim(strings.TrimSuffix(n[len(stem):], x), " .-_")
+			if label == "" {
+				label = "Subtitle file"
+			} else {
+				label = languageName(label)
+			}
+			out = append(out, Subtitle{Label: label, Path: filepath.Join(filepath.Dir(path), e.Name())})
+		}
+	}
+	return out
+}
+
+var languages = map[string]string{"eng": "English", "en": "English", "may": "Malay", "msa": "Malay", "ms": "Malay", "ind": "Indonesian", "chi": "Chinese", "zho": "Chinese", "jpn": "Japanese", "kor": "Korean", "tam": "Tamil", "hin": "Hindi", "ara": "Arabic", "fre": "French", "fra": "French", "ger": "German", "deu": "German", "spa": "Spanish", "por": "Portuguese", "ita": "Italian", "dut": "Dutch", "nld": "Dutch", "rus": "Russian", "ukr": "Ukrainian", "pol": "Polish", "tur": "Turkish", "swe": "Swedish", "dan": "Danish", "fin": "Finnish", "nno": "Norwegian", "nor": "Norwegian", "nob": "Norwegian", "gre": "Greek", "ell": "Greek", "cze": "Czech", "ces": "Czech", "hun": "Hungarian", "rum": "Romanian", "ron": "Romanian", "bul": "Bulgarian", "hrv": "Croatian", "est": "Estonian", "lav": "Latvian", "lit": "Lithuanian", "ice": "Icelandic", "isl": "Icelandic", "tha": "Thai", "vie": "Vietnamese"}
+
+func languageName(code string) string {
+	if n := languages[strings.ToLower(code)]; n != "" {
+		return n
+	}
+	if code == "" || code == "und" {
+		return "Unknown language"
+	}
+	return code
+}
+
+// Args builds the ffmpeg command that converts m, from start seconds on, to one
+// MP4 stream the TV can play. syncMS moves the sound: above 0 is later.
+//
+// Sound and picture stay together because both come from one input cut at the
+// same point and aresample pads or trims the sound to the clock of the picture.
+// The encoder keeps the input's clock: rounding to the frame rate would move the
+// picture by up to half a frame after a seek. The TV does not start streams
+// written with delay_moov.
+func Args(m *Movie, start float64, syncMS int) []string {
+	a := []string{"-nostdin", "-v", "error"}
+	a = append(a, encode(m, start, float64(syncMS)/1000, "-hwaccel", "videotoolbox")...)
+	return append(a, "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
+}
+
+func encode(m *Movie, start, sync float64, in ...string) []string {
+	a := append([]string{}, in...)
+	if start > 0 {
+		a = append(a, "-ss", seconds(start))
+	}
+	vf := "format=yuv420p"
+	if m.HDR {
+		// Map the colours in hardware, then bring the picture back as 8-bit.
+		a = append(a, "-hwaccel_output_format", "videotoolbox_vld")
+		vf = "scale_vt=color_matrix=bt709:color_primaries=bt709:color_transfer=bt709,hwdownload,format=p010le,format=yuv420p"
+	}
+	if m.Width > 3840 {
+		vf += ",scale=3840:-2"
+	}
+	af := "aresample=48000:async=1000:first_pts=0"
+	if sync > 0 {
+		af += fmt.Sprintf(",adelay=%.3f:all=1", sync*1000)
+	} else if sync < 0 {
+		af += fmt.Sprintf(",atrim=start=%.6f,asetpts=PTS-STARTPTS", -sync)
+	}
+	rate := "4M"
+	switch {
+	case m.Width > 2000:
+		rate = "12M"
+	case m.Width > 1300:
+		rate = "7M"
+	}
+	return append(a, "-i", "file:"+m.Path, "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-map_chapters", "-1",
+		"-vf", vf, "-c:v", "hevc_videotoolbox", "-b:v", rate, "-tag:v", "hvc1", "-g", "48",
+		"-fps_mode", "vfr", "-enc_time_base:v", "1:90000", "-video_track_timescale", "90000",
+		"-af", af, "-c:a", "aac", "-ac", "2", "-b:a", "224k", "-max_muxing_queue_size", "4096")
+}
+
+// PreparedPath is where the converted copy of m belongs.
+func PreparedPath(m *Movie, dir string) string {
+	return filepath.Join(dir, fmt.Sprintf("%s-%d.mp4", m.ID, m.Modified))
+}
+
+// Prepare converts the whole movie to a file, which the TV's remote can seek in
+// freely. progress gets the seconds done so far.
+func Prepare(ctx context.Context, m *Movie, dir string, started func(*os.Process), progress func(float64)) error {
+	out := PreparedPath(m, dir)
+	part := strings.TrimSuffix(out, ".mp4") + ".part"
+	a := append([]string{"-nostdin", "-v", "error", "-y", "-progress", "pipe:1", "-nostats"}, encode(m, 0, 0, "-hwaccel", "videotoolbox")...)
+	cmd := exec.CommandContext(ctx, "nice", append([]string{"-n", "15", "ffmpeg"}, append(a, "-movflags", "+faststart", "-f", "mp4", part)...)...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	started(cmd.Process)
+	for sc := bufio.NewScanner(pipe); sc.Scan(); {
+		if v, ok := strings.CutPrefix(sc.Text(), "out_time_us="); ok {
+			if us, err := strconv.ParseFloat(v, 64); err == nil {
+				progress(us / 1e6)
+			}
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		os.Remove(part)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return os.Rename(part, out)
+}
+
+func seconds(s float64) string { return strconv.FormatFloat(s, 'f', 3, 64) }
+
+// Convert writes the converted movie to w until it ends or ctx does.
+func Convert(ctx context.Context, w io.Writer, m *Movie, start float64, syncMS int) error {
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, "ffmpeg", Args(m, start, syncMS)...)
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.Run(); err != nil && ctx.Err() == nil {
+		return fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// VTT returns a subtitle as WebVTT, keeping a copy in cacheDir because reading
+// one out of a big movie means reading the whole file.
+func VTT(ctx context.Context, m *Movie, s Subtitle, cacheDir string) ([]byte, error) {
+	name := fmt.Sprintf("%s-%d-%d.vtt", m.ID, m.Modified, s.Stream)
+	in, stream := "file:"+m.Path, fmt.Sprintf("0:%d", s.Stream)
+	if s.Path != "" {
+		st, err := os.Stat(s.Path)
+		if err != nil {
+			return nil, err
+		}
+		name = fmt.Sprintf("%s-%d.vtt", ID(s.Path), st.ModTime().Unix())
+		in, stream = "file:"+s.Path, "0:0"
+	}
+	cached := filepath.Join(cacheDir, name)
+	if b, err := os.ReadFile(cached); err == nil {
+		return b, nil
+	}
+	b, err := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-i", in, "-map", stream, "-f", "webvtt", "pipe:1").Output()
+	if err != nil {
+		return nil, fmt.Errorf("could not read the subtitles: %w", err)
+	}
+	return b, writeFile(cached, b)
+}
+
+var cueRE = regexp.MustCompile(`(?m)^((?:\d+:)?\d\d:\d\d\.\d{3}) --> ((?:\d+:)?\d\d:\d\d\.\d{3})(.*)$`)
+
+// Shift moves WebVTT cues earlier by offset seconds and drops those already over.
+func Shift(vtt []byte, offset float64) []byte {
+	var out strings.Builder
+	out.WriteString("WEBVTT\n\n")
+	for _, block := range strings.Split(strings.ReplaceAll(string(vtt), "\r\n", "\n"), "\n\n") {
+		m := cueRE.FindStringSubmatchIndex(block)
+		if m == nil {
+			continue
+		}
+		from, to := clock(block[m[2]:m[3]])-offset, clock(block[m[4]:m[5]])-offset
+		if to <= 0 {
+			continue
+		}
+		fmt.Fprintf(&out, "%s --> %s%s%s\n\n", stamp(max(from, 0)), stamp(to), block[m[6]:m[7]], strings.TrimRight(block[m[1]:], "\n"))
+	}
+	return []byte(out.String())
+}
+
+func clock(s string) float64 {
+	t := 0.0
+	for _, p := range strings.Split(s, ":") {
+		v, _ := strconv.ParseFloat(p, 64)
+		t = t*60 + v
+	}
+	return t
+}
+
+func stamp(t float64) string {
+	ms := int64(t*1000 + 0.5)
+	return fmt.Sprintf("%02d:%02d:%02d.%03d", ms/3600000, ms/60000%60, ms/1000%60, ms%1000)
+}
+
+// Art saves a still from the movie as a JPEG and returns its path.
+func Art(ctx context.Context, m *Movie, cacheDir string) (string, error) {
+	out := filepath.Join(cacheDir, fmt.Sprintf("%s-%d.jpg", m.ID, m.Modified))
+	if _, err := os.Stat(out); err == nil {
+		return out, nil
+	}
+	tmp := out + ".tmp.jpg"
+	vf := "thumbnail=n=72,scale=1920:-2"
+	b, err := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-y", "-hwaccel", "videotoolbox", "-ss", seconds(m.Duration*0.27),
+		"-i", "file:"+m.Path, "-map", "0:V:0", "-vf", vf, "-frames:v", "1", "-q:v", "3", tmp).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("could not make a picture: %w: %s", err, b)
+	}
+	return out, os.Rename(tmp, out)
+}
+
+func writeFile(path string, b []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

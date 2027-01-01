@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Homeflix</title>
+<meta name="viewport" content="width=device-width">
+<style>
+:root{color-scheme:dark;--bg:#121212;--panel:#1f1f1f;--line:#3a3a3a;--ink:#fff;--dim:#b8b8b8;--red:#e0202b;--gut:max(4vw,16px)}
+*{box-sizing:border-box;min-width:0}
+html{height:100%}
+body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;overflow-x:clip;padding-bottom:140px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;min-height:44px}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+svg{width:24px;height:24px;fill:currentColor;flex:none}
+h1,h2,p{margin:0}
+[hidden]{display:none!important}
+
+header{position:fixed;inset:0 0 auto;z-index:5;display:flex;align-items:center;gap:16px;padding:12px var(--gut);background:linear-gradient(#000c,#0000)}
+header.solid{background:var(--bg)}
+.logo{font-size:28px;font-weight:800;letter-spacing:-.04em;color:var(--red);margin-right:auto}
+#search{width:min(240px,40vw);height:44px;padding:0 14px;background:#000a;border:1px solid #777;border-radius:4px}
+.top{display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:4px;background:#000a;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:#888}.dot.on{background:#46d369}
+
+#hero{position:relative;height:min(74vh,760px);min-height:440px;display:flex;align-items:flex-end;padding:0 var(--gut) 90px;background:#1b1b1b center 30%/cover}
+#hero::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#000c,#0000 65%),linear-gradient(0deg,var(--bg),#0000 45%)}
+#hero>div{position:relative;z-index:1;max-width:620px}
+#hero h1{font-size:clamp(34px,5vw,64px);line-height:1.02;font-weight:800;letter-spacing:-.03em;text-wrap:balance;text-shadow:0 2px 16px #0009}
+.meta{display:flex;flex-wrap:wrap;gap:4px 14px;margin:14px 0 20px;color:#e6e6e6}
+.tag{border:1px solid #9a9a9a;border-radius:3px;padding:0 6px;font-size:14px}
+.row-btn{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:0 24px;height:48px;border-radius:4px;font-weight:700;background:#6d6d6eb3}
+.btn:hover{background:#6d6d6e66}.btn.main{background:#fff;color:#000}.btn.main:hover{background:#ffffffbf}
+
+section{margin:0 0 36px;position:relative;z-index:2}
+#rows{margin-top:-50px}
+section h2{font-size:21px;padding:0 var(--gut);margin-bottom:10px}
+.strip{display:flex;gap:10px;overflow-x:auto;padding:8px var(--gut) 14px;scrollbar-width:none;scroll-snap-type:x proximity;scroll-padding:var(--gut)}
+.tile{flex:0 0 clamp(210px,23vw,340px);padding:0;text-align:left;scroll-snap-align:start;border-radius:5px;overflow:hidden;background:var(--panel);transition:transform .18s}
+.tile:hover,.tile:focus-visible{transform:scale(1.045)}
+.pic{display:block;position:relative;aspect-ratio:16/9;background:#2b2b2b center/cover}
+.pic::after{content:"";position:absolute;inset:45% 0 0;background:linear-gradient(#0000,#000d)}
+.pic b{position:absolute;z-index:1;inset:auto 12px 10px;font-size:18px;line-height:1.15;text-shadow:0 1px 6px #000}
+.pic .tag{position:absolute;z-index:1;top:8px;right:8px;background:#000a;border:0}
+.bar{display:block;height:4px;background:#5b5b5b}.bar i{display:block;height:100%;background:var(--red)}
+.empty{padding:40vh var(--gut) 0;max-width:640px}.empty h1{font-size:36px;line-height:1.1;margin-bottom:10px}.empty .btn{margin-top:20px}
+
+dialog{width:min(820px,calc(100vw - 24px));max-height:calc(100vh - 48px);padding:0;border:0;border-radius:8px;background:var(--panel);color:var(--ink);overflow:auto}
+dialog::backdrop{background:#000b}
+.cover{height:min(44vw,360px);background:#2b2b2b center/cover;position:relative;display:flex;align-items:flex-end;padding:22px}
+.cover::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,var(--panel),#0000 65%)}
+.cover h2{position:relative;z-index:1;font-size:34px;line-height:1.05}
+.body{padding:6px 22px 26px}
+.close{position:absolute;z-index:2;top:12px;right:12px;width:44px;border-radius:50%;background:#000b;display:grid;place-items:center}
+label.f{display:block;margin-top:20px;color:var(--dim)}
+select{display:block;width:100%;max-width:340px;height:44px;margin-top:6px;padding:0 10px;background:#2d2d2d;color:#fff;border:1px solid #666;border-radius:4px}
+.box{margin-top:22px;padding:16px;border:1px solid var(--line);border-radius:6px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.box p{flex:1 1 300px;color:var(--dim)}.box strong{display:block;color:#fff}
+.path{margin-top:18px;color:#999;font-size:14px;overflow-wrap:anywhere}
+.list{list-style:none;padding:0;margin:8px 0 0}.list li{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;padding:4px 0}
+
+#now{position:fixed;inset:auto 0 0;z-index:6;background:#181818;border-top:1px solid var(--line);padding:8px var(--gut) 12px}
+#now .line{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;font-variant-numeric:tabular-nums;font-size:14px}
+input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
+.ctl{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ctl button{min-width:44px;display:grid;place-items:center;border-radius:4px;font-size:14px;padding:0 8px}.ctl button:hover{background:#333}
+.ctl .who{flex:1 1 180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctl .who small{display:block;color:var(--dim);font-size:13px}
+.ctl select{width:auto;max-width:170px;margin:0;font-size:14px}
+.ctl .vol{display:flex;align-items:center;gap:6px;width:130px}
+#toast{position:fixed;z-index:9;left:50%;bottom:150px;transform:translateX(-50%);max-width:calc(100vw - 32px);padding:12px 18px;border-radius:4px;background:#fff;color:#000}
+@media(max-width:620px){.top span:last-child{display:none}#hero{padding-bottom:70px}.ctl .vol{width:100px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg hidden>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
+<symbol id="stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16m-1 6h2v7h-2zm0-3h2v2h-2z"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="m5.6 4.2 6.4 6.4 6.4-6.4 1.4 1.4-6.4 6.4 6.4 6.4-1.4 1.4-6.4-6.4-6.4 6.4-1.4-1.4 6.4-6.4-6.4-6.4z"/></symbol>
+<symbol id="vol" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm12-1v8a5 5 0 0 0 0-8"/></symbol>
+<symbol id="tv" viewBox="0 0 24 24"><path d="M2 4h20v13H2zm2 2v9h16V6zm3 13h10v2H7z"/></symbol>
+</svg>
+
+<header id="head">
+  <span class="logo">Homeflix</span>
+  <input id="search" type="search" placeholder="Search movies" aria-label="Search movies">
+  <button class="top" id="settings"><span class="dot" id="dot"></span><svg><use href="#tv"/></svg><span id="tvname">Choose a TV</span></button>
+</header>
+
+<main>
+  <div id="hero" hidden><div>
+    <h1 id="htitle"></h1><div class="meta" id="hmeta"></div>
+    <div class="row-btn"><button class="btn main" id="hplay"><svg><use href="#play"/></svg><span id="hplaytext">Play on TV</span></button>
+    <button class="btn" id="hinfo"><svg><use href="#info"/></svg>More info</button></div>
+  </div></div>
+  <div class="empty" id="empty" hidden><h1 id="emptyh">Looking for movies</h1><p id="emptyp"></p><button class="btn main" id="emptyadd">Add a folder</button></div>
+  <div id="rows"></div>
+</main>
+
+<dialog id="detail" aria-labelledby="dtitle">
+  <div class="cover" id="dcover"><h2 id="dtitle"></h2><button class="close" data-close aria-label="Close"><svg><use href="#x"/></svg></button></div>
+  <div class="body">
+    <div class="meta" id="dmeta"></div>
+    <div class="row-btn"><button class="btn main" id="dplay"><svg><use href="#play"/></svg><span id="dplaytext"></span></button><button class="btn" id="drestart">Play from the start</button></div>
+    <label class="f" for="dsub">Subtitles<select id="dsub"></select></label>
+    <div class="box"><p><strong id="preph"></strong><span id="prepp"></span></p><button class="btn" id="prepb"></button></div>
+    <p class="path" id="dpath"></p>
+  </div>
+</dialog>
+
+<dialog id="setup" aria-labelledby="stitle">
+  <div class="body" style="padding-top:20px"><button class="close" data-close aria-label="Close"><svg><use href="#x"/></svg></button>
+    <h2 id="stitle">TV and folders</h2>
+    <label class="f">TVs on this network</label><ul class="list" id="tvs"></ul>
+    <label class="f">Movie folders</label><ul class="list" id="folders"></ul>
+    <div class="row-btn" style="margin-top:16px"><button class="btn" id="addfolder">Add a folder</button><button class="btn" id="rescan">Look for new movies</button></div>
+  </div>
+</dialog>
+
+<div id="now" hidden>
+  <div class="line"><span id="t0">0:00</span><input id="seek" type="range" min="0" step="1" aria-label="Position"><span id="t1"></span></div>
+  <div class="ctl">
+    <button id="back" aria-label="Back 10 seconds">−10 s</button>
+    <button id="toggle" aria-label="Pause"><svg><use id="toggleicon" href="#pause"/></svg></button>
+    <button id="fwd" aria-label="Forward 30 seconds">+30 s</button>
+    <button id="stop" aria-label="Stop"><svg><use href="#stop"/></svg></button>
+    <div class="who"><span id="nowtitle"></span><small id="nowstate"></small></div>
+    <select id="sub" aria-label="Subtitles"></select>
+    <select id="rate" aria-label="Speed"><option value="0.5">0.5× speed</option><option value="0.75">0.75× speed</option><option value="1">Normal speed</option><option value="1.25">1.25× speed</option><option value="1.5">1.5× speed</option><option value="2">2× speed</option></select>
+    <select id="sync" aria-label="Sound timing"></select>
+    <label class="vol"><svg><use href="#vol"/></svg><input id="vol" type="range" min="0" max="100" aria-label="TV volume"></label>
+  </div>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+let lib={movies:[],folders:[],scanning:true},st=null,open=null,drag=false,volDrag=false,lastErr='',lastLib='',toastT;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const clock=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s/60)%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s%60).padStart(2,'0')};
+const length=s=>{const m=Math.round(s/60);return m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'};
+const quality=m=>m.width>2000?'4K':m.width>1300?'HD':'SD';
+const find=id=>lib.movies.find(m=>m.id===id);
+const art=m=>`url("/art/${m.id}?v=${m.modified}")`;
+
+function toast(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>$('toast').hidden=true,7000)}
+async function get(u){const r=await fetch(u);if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||r.statusText);return r.json()}
+async function post(a,body={}){
+  try{const r=await fetch('/api/'+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!r.ok){const e=(await r.json().catch(()=>({}))).error||'That did not work';lastErr=e;toast(e);return false}
+    return true}catch{toast('Homeflix is not running. Start it again with the homeflix command.');return false}
+  finally{tick()}
+}
+const pref=()=>localStorage.getItem('sub')||'';
+function play(m,start,sub){
+  if(sub===undefined){const w=pref();sub=w?m.subs.findIndex(s=>s.label===w):-1}
+  if($('detail').open)$('detail').close();
+  toast('Starting '+m.title+' on the TV');post('play',{id:m.id,start,sub});
+}
+const meta=m=>`${m.year?`<span>${m.year}</span>`:''}<span>${length(m.duration)}</span><span class="tag">${quality(m)}</span>${m.hdr?'<span class="tag">HDR</span>':''}${m.subs.length?`<span>${m.subs.length} subtitle${m.subs.length>1?'s':''}</span>`:''}`;
+const tile=m=>`<button class="tile" data-id="${m.id}"><span class="pic" data-art="${m.id}"><span class="tag">${quality(m)}</span><b>${esc(m.title)}</b></span>${m.progress>0?`<span class="bar"><i style="width:${100*m.progress/m.duration}%"></i></span>`:''}</button>`;
+const row=(name,list)=>list.length?`<section><h2>${esc(name)}</h2><div class="strip">${list.map(tile).join('')}</div></section>`:'';
+
+function draw(){
+  const q=$('search').value.trim().toLowerCase(),all=lib.movies;
+  const byNew=[...all].sort((a,b)=>b.modified-a.modified),going=all.filter(m=>m.progress>30).sort((a,b)=>b.watched-a.watched);
+  const star=going[0]||byNew[0];
+  $('empty').hidden=all.length>0;$('hero').hidden=!star||!!q;
+  $('emptyh').textContent=lib.scanning?'Looking for movies':'No movies found yet';
+  $('emptyp').textContent=lib.scanning?'This takes a moment.':'Homeflix shows videos over 100 MB from your movie folders.';
+  $('rows').style.marginTop=q?'96px':'';
+  if(star&&!q){
+    $('hero').style.backgroundImage=art(star);$('htitle').textContent=star.title;$('hmeta').innerHTML=meta(star);
+    $('hplaytext').textContent=star.progress>30?'Resume on TV':'Play on TV';$('hplay').onclick=()=>play(star,star.progress);$('hinfo').onclick=()=>show(star.id);
+  }
+  let h='';
+  if(q){const hit=all.filter(m=>m.title.toLowerCase().includes(q));h=row(hit.length?'Results':'',hit)||`<section><h2>No movie called “${esc(q)}”</h2></section>`}
+  else{
+    h=row('Continue watching',going)+row('Recently added',byNew.slice(0,20));
+    if(all.length>6)h+=row('All movies',[...all].sort((a,b)=>a.title.localeCompare(b.title)));
+  }
+  $('rows').innerHTML=h;
+  for(const e of $('rows').querySelectorAll('[data-art]'))e.style.backgroundImage=art(find(e.dataset.art));
+}
+$('rows').onclick=e=>{const t=e.target.closest('[data-id]');if(t)show(t.dataset.id)};
+$('search').oninput=draw;
+addEventListener('scroll',()=>$('head').classList.toggle('solid',scrollY>60));
+
+function show(id){
+  const m=find(id);if(!m)return;open=id;
+  $('dcover').style.backgroundImage=art(m);$('dtitle').textContent=m.title;$('dmeta').innerHTML=meta(m);$('dpath').textContent=m.path;
+  const going=m.progress>30;
+  $('dplaytext').textContent=going?'Resume at '+clock(m.progress):'Play on TV';$('drestart').hidden=!going;
+  $('dsub').innerHTML='<option value="-1">Off</option>'+m.subs.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join('');
+  $('dsub').value=m.subs.findIndex(s=>s.label===pref());$('dsub').disabled=!m.subs.length;if($('dsub').selectedIndex<0)$('dsub').value='-1';
+  drawPrep();if(!$('detail').open)$('detail').showModal();
+}
+const chosen=()=>{const m=find(open),i=+$('dsub').value;localStorage.setItem('sub',i<0?'':m.subs[i].label);return i};
+$('dplay').onclick=()=>{const m=find(open);play(m,m.progress>30?m.progress:0,chosen())};
+$('drestart').onclick=()=>play(find(open),0,chosen());
+function drawPrep(){
+  const m=find(open);if(!m)return;const p=st?.prep||{},b=$('prepb');b.hidden=false;
+  if(m.direct)return $('preph').textContent='Ready for the TV',$('prepp').textContent='The TV plays this file as it is, and its remote can move to any point.',b.hidden=true;
+  if(m.prepared){$('preph').textContent='Prepared for the TV';$('prepp').textContent='The TV remote can move to any point.';b.textContent='Delete the copy';b.onclick=()=>post('unprepare',{id:m.id}).then(load);return}
+  if(p.id===m.id){$('preph').textContent=`Preparing, ${Math.floor(p.done*100)}%`;$('prepp').textContent=p.waiting?'On hold while the TV is playing a movie.':'You can close this window.';b.textContent='Cancel';b.onclick=()=>post('unprepare',{id:m.id}).then(load);return}
+  if(m.queued){$('preph').textContent='Waiting to be prepared';$('prepp').textContent='Another movie is first.';b.textContent='Cancel';b.onclick=()=>post('unprepare',{id:m.id}).then(load);return}
+  $('preph').textContent='Want to use the TV remote to skip?';
+  $('prepp').textContent=`It plays right away, converted as you watch, and you skip from this page. Prepare it first and the TV remote can skip too. The copy takes about ${Math.max(1,Math.round(m.duration*(m.width>2000?12.2:m.width>1300?7.2:4.2)/8000))} GB.`;
+  b.textContent='Prepare for TV';b.onclick=()=>post('prepare',{id:m.id}).then(load);
+}
+for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
+for(const d of document.querySelectorAll('dialog'))d.onclick=e=>{if(e.target===d)d.close()};
+
+async function setup(){
+  if(!$('setup').open)$('setup').showModal();
+  $('folders').innerHTML=lib.folders.map(f=>`<li><span>${esc(f)}</span><button data-f="${esc(f)}">Remove</button></li>`).join('');
+  $('tvs').innerHTML='<li>Looking for TVs…</li>';
+  try{const l=await get('/api/tvs');
+    $('tvs').innerHTML=l.map((t,i)=>`<li><span>${esc(t.name)}</span><button data-i="${i}">${t.addr===st?.tv.addr?'In use':'Use this TV'}</button></li>`).join('')||'<li>No TV found. Turn it on and check that it is on the same network.</li>';
+    $('tvs').onclick=async e=>{const t=l[e.target.dataset.i];if(t&&await post('tv',t))$('setup').close()};
+  }catch(e){toast(e.message)}
+}
+$('settings').onclick=setup;
+$('folders').onclick=async e=>{const f=e.target.dataset.f;if(f&&await post('removefolder',{folder:f})){await load();setup()}};
+$('addfolder').onclick=$('emptyadd').onclick=async()=>{await post('addfolder');setTimeout(load,1200);$('setup').close()};
+$('rescan').onclick=()=>{post('rescan');$('setup').close();toast('Looking for new movies');setTimeout(load,2500)};
+
+$('sync').innerHTML=[-500,-300,-200,-150,-100,-50,0,50,100,150,200,300,500].map(v=>`<option value="${v}">${v?'Sound '+Math.abs(v)+' ms '+(v<0?'earlier':'later'):'Sound in sync'}</option>`).join('');
+$('seek').oninput=()=>{drag=true;$('t0').textContent=clock($('seek').value)};
+$('seek').onchange=()=>{post('seek',{value:+$('seek').value}).then(()=>drag=false)};
+$('back').onclick=()=>post('seek',{value:st.player.time-10});$('fwd').onclick=()=>post('seek',{value:st.player.time+30});
+$('toggle').onclick=()=>post(st.player.state==='PAUSED'?'resume':'pause');$('stop').onclick=()=>post('stop').then(load);
+$('vol').oninput=()=>volDrag=true;$('vol').onchange=()=>post('volume',{value:$('vol').value/100}).then(()=>volDrag=false);
+$('rate').onchange=()=>post('rate',{value:+$('rate').value});$('sync').onchange=()=>post('sync',{value:+$('sync').value});
+$('sub').onchange=()=>{const i=+$('sub').value,m=find(st.player.movie);localStorage.setItem('sub',i<0?'':m.subs[i].label);post('subtitle',{sub:i})};
+
+let subFor='';
+function drawNow(){
+  const p=st.player,m=find(p.movie);$('now').hidden=!m&&!p.busy;
+  $('tvname').textContent=st.tv.name||'Choose a TV';$('dot').className='dot'+(p.online?' on':'');
+  if(p.error&&p.error!==lastErr)toast(p.error);lastErr=p.error;
+  for(const c of $('now').querySelectorAll('button,select,input'))c.disabled=!!p.busy||!m;
+  $('nowstate').textContent=p.busy||({PLAYING:'Playing on ',PAUSED:'Paused on ',BUFFERING:'Loading on '}[p.state]||'')+(st.tv.name||'');
+  if(!m){$('nowtitle').textContent='';return}
+  $('nowtitle').textContent=m.title;$('t1').textContent=clock(p.duration);$('seek').max=Math.floor(p.duration);
+  if(!drag){$('seek').value=p.time;$('t0').textContent=clock(p.time)}
+  if(!volDrag)$('vol').value=p.volume*100;
+  const paused=p.state==='PAUSED';$('toggleicon').setAttribute('href',paused?'#play':'#pause');$('toggle').setAttribute('aria-label',paused?'Play':'Pause');
+  if(subFor!==m.id){subFor=m.id;$('sub').innerHTML='<option value="-1">Subtitles off</option>'+m.subs.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join('')}
+  for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync]])if(document.activeElement!==$(id))$(id).value=v;
+}
+async function tick(){try{st=await get('/api/state');drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}
+async function load(){try{const l=await get('/api/library'),k=JSON.stringify(l);if(k!==lastLib){lastLib=k;lib=l;draw()}}catch{}}
+addEventListener('keydown',e=>{if(e.code==='Space'&&st?.player.movie&&!st.player.busy&&!/INPUT|SELECT|BUTTON/.test(e.target.tagName)){e.preventDefault();$('toggle').click()}});
+load();tick();setInterval(tick,1000);setInterval(load,5000);
+}
+</script>
+</body>
+</html>
