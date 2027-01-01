@@ -160,8 +160,8 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 <dialog id="pair" aria-labelledby="ptitle">
   <div class="body" style="padding-top:20px"><button class="close" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button>
     <h2 id="ptitle">Pair with your TV</h2>
-    <p class="hint">Your TV shows a PIN now. Type it here. This is needed only once.</p>
-    <form id="pinform"><input id="pin" aria-label="PIN on the TV" inputmode="numeric" maxlength="8" autocomplete="off"><button class="btn main">Pair</button></form>
+    <p class="hint">Your TV shows a code now. Type it here. This is needed only once.</p>
+    <form id="pinform"><input id="pin" aria-label="Code on the TV" placeholder="Code on the TV" maxlength="6" spellcheck="false" autocapitalize="characters" autocomplete="off"><button class="btn main">Pair</button></form>
   </div>
 </dialog>
 

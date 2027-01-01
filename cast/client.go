@@ -495,6 +495,28 @@ func (c *Client) Stop(ctx context.Context) error {
 	})
 }
 
+// TurnOn lights the screen of a TV in standby, by opening the media receiver on
+// it for a moment.
+func (c *Client) TurnOn(ctx context.Context) error {
+	if _, err := c.launch(ctx); err != nil {
+		return err
+	}
+	for range 20 {
+		if err := c.Refresh(ctx); err != nil {
+			return err
+		}
+		if !c.Status().Standby {
+			return c.Stop(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return errors.New("the TV did not switch on")
+}
+
 // SetVolume sets the volume, 0 to 1.
 func (c *Client) SetVolume(ctx context.Context, level float64) error {
 	return c.request(ctx, receiverID, nsReceiver, map[string]any{"type": "SET_VOLUME", "volume": map[string]any{"level": min(max(level, 0), 1)}},

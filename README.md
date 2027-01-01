@@ -37,7 +37,7 @@ TVs on your network are found by themselves, and the only one is chosen for you.
 
 - **On or off:** the page shows next to the name of the TV whether it is on.
 - **Switching it on:** pressing play wakes a TV that is off, with Wake-on-LAN. This needs the Wi-Fi (MAC) address of the TV, which macOS does not let apps look up: type it once in the TV window at the top right. Waking over Wi-Fi also has to be allowed in the TV's settings.
-- **Switching it off:** the power button at the top works with Philips Android TVs. The first time, the TV shows a PIN to type on the page. The key it gives is kept on your Mac, readable only by you. If the TV's service for this gets stuck, switch the TV off and on once with its own remote.
+- **Switching it off:** the power button at the top works with Android TVs and Google TVs. The first time, the TV shows a code to type on the page. The key this gives is kept on your Mac, readable only by you.
 
 ## Shows
 

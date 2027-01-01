@@ -17,9 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/huseinzol05/homeflix/androidtv"
 	"github.com/huseinzol05/homeflix/cast"
 	"github.com/huseinzol05/homeflix/media"
-	"github.com/huseinzol05/homeflix/philips"
 )
 
 // session is one movie on the TV.
@@ -88,8 +88,8 @@ type player struct {
 	server net.Listener
 	lives  []*media.Live // not closed yet
 
-	tvPower string           // see PlayerState.Power
-	pairing *philips.Pairing // waiting for the PIN
+	tvPower string             // see PlayerState.Power
+	pairing *androidtv.Pairing // waiting for the code
 	pairTV  cast.Device
 }
 

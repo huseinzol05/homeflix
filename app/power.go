@@ -8,17 +8,16 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"time"
 
+	"github.com/huseinzol05/homeflix/androidtv"
 	"github.com/huseinzol05/homeflix/cast"
-	"github.com/huseinzol05/homeflix/philips"
 )
 
-// Switching a TV off is not part of Cast. Philips TVs have a service for it,
-// which wants to be paired once with a PIN from the screen.
+// Cast can switch a TV on but not off. Android TVs have a service for that, which
+// wants to be paired once with a code from the screen.
 
-func (a *App) powerPath() string { return filepath.Join(a.dir, "philips.json") }
+func (a *App) powerPath() string { return filepath.Join(a.dir, "androidtv.json") }
 
 // powerID is what the keys of a TV are kept under.
 func powerID(d cast.Device) string {
@@ -28,16 +27,16 @@ func powerID(d cast.Device) string {
 	return d.Name
 }
 
-func (a *App) powerKeys(d cast.Device) *philips.Keys {
-	all := map[string]*philips.Keys{}
+func (a *App) powerKeys(d cast.Device) *androidtv.Keys {
+	all := map[string]*androidtv.Keys{}
 	if b, err := os.ReadFile(a.powerPath()); err == nil {
 		json.Unmarshal(b, &all)
 	}
 	return all[powerID(d)]
 }
 
-func (a *App) savePowerKeys(d cast.Device, k *philips.Keys) error {
-	all := map[string]*philips.Keys{}
+func (a *App) savePowerKeys(d cast.Device, k *androidtv.Keys) error {
+	all := map[string]*androidtv.Keys{}
 	if b, err := os.ReadFile(a.powerPath()); err == nil {
 		json.Unmarshal(b, &all)
 	}
@@ -54,27 +53,19 @@ func (a *App) savePowerKeys(d cast.Device, k *philips.Keys) error {
 }
 
 // power switches the TV off when it is on, and on when it is off. It reports
-// whether the TV has to be paired first; then it shows a PIN.
+// whether the TV has to be paired first; then it shows a code.
 func (p *player) power() (pair bool, err error) {
 	err = p.do("Asking the TV", func(ctx context.Context) error {
 		c, err := p.connect(ctx, false)
 		if err != nil { // off
-			c, err := p.connect(ctx, true)
-			if err != nil {
+			if c, err = p.connect(ctx, true); err != nil {
 				return err
 			}
-			p.setPower(true)
-			// Some wake up with the screen still off. Give it time to come on
-			// before pressing the key, which would switch it off again.
-			if switched(ctx, c, true) == nil {
-				return nil
-			}
-			tv := p.app.tv()
-			host, _, err := net.SplitHostPort(tv.Addr)
-			if keys := p.app.powerKeys(tv); err == nil && keys != nil {
-				return philips.Power(ctx, host, keys)
-			}
-			return nil
+		}
+		if c.Status().Standby {
+			p.setBusy("Switching the TV on")
+			defer p.setPower(true)
+			return c.TurnOn(ctx)
 		}
 		tv := p.app.tv()
 		host, _, err := net.SplitHostPort(tv.Addr)
@@ -83,39 +74,40 @@ func (p *player) power() (pair bool, err error) {
 		}
 		keys := p.app.powerKeys(tv)
 		if keys == nil {
-			if !philips.Supported(ctx, host) {
-				return errors.New("only Philips Android TVs can be switched off from here")
-			}
-			x, err := philips.Pair(ctx, host)
+			x, err := androidtv.Pair(ctx, host)
 			if err != nil {
-				return stuck(err)
+				log.Printf("pairing: %v", err)
+				return errors.New("this TV cannot be switched off from here: only Android TVs and Google TVs can")
 			}
 			p.mu.Lock()
+			if p.pairing != nil {
+				p.pairing.Close()
+			}
 			p.pairing, p.pairTV = x, tv
 			p.mu.Unlock()
 			pair = true
 			return nil
 		}
-		was := c.Status().Standby
+		p.setBusy("Switching the TV off")
 		p.save()
-		switch err = philips.Power(ctx, host, keys); {
-		case errors.Is(err, philips.ErrChanged):
+		switch err = androidtv.Sleep(ctx, host, keys); {
+		case errors.Is(err, androidtv.ErrChanged):
 			p.app.findTV(ctx)
 			return err
-		case errors.Is(err, philips.ErrRefused):
+		case errors.Is(err, androidtv.ErrRefused):
+			log.Printf("power: %v", err)
 			if err := p.app.savePowerKeys(tv, nil); err != nil {
 				return err
 			}
 			return errors.New("the TV has forgotten this computer. Press the button again to pair it")
 		case err != nil:
-			return stuck(err)
+			log.Printf("power: %v", err)
+			return errors.New("the TV's remote control service does not answer. Use its own remote this time")
 		}
-		if !was {
-			p.mu.Lock()
-			p.sess = nil // or the watcher would start it again
-			p.mu.Unlock()
-		}
-		return switched(ctx, c, was)
+		p.mu.Lock()
+		p.sess = nil // or the watcher would start it again
+		p.mu.Unlock()
+		return wentOff(ctx, c)
 	})
 	return pair, err
 }
@@ -191,32 +183,22 @@ func (p *player) checkPower() {
 	p.setPower(err == nil)
 }
 
-// switched waits until the TV is no longer how it was. One that is off may also
-// stop answering.
-func switched(ctx context.Context, c *cast.Client, was bool) error {
+// wentOff waits until the TV is off. It may also stop answering then.
+func wentOff(ctx context.Context, c *cast.Client) error {
 	for range 20 {
 		quick, cancel := context.WithTimeout(ctx, 2*time.Second)
 		err := c.Refresh(quick)
 		cancel()
-		if c.Status().Standby != was || err != nil && !was {
+		if err != nil || c.Status().Standby {
 			return nil
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return errors.New("the TV took the command but did not switch")
+	return errors.New("the TV took the command but is still on")
 }
 
-// stuck explains a TV whose service does not answer. Nothing but switching the
-// TV gets it going again.
-func stuck(err error) error {
-	log.Printf("power: %v", err)
-	return errors.New("the TV's remote control service is stuck. Switch the TV off and on once with its own remote, then try again")
-}
-
-var pinRE = regexp.MustCompile(`^[0-9]{4,8}$`)
-
-// pair finishes pairing with the PIN on the screen of the TV.
-func (p *player) pair(pin string) error {
+// pair finishes pairing with the code on the screen of the TV.
+func (p *player) pair(code string) error {
 	return p.do("", func(ctx context.Context) error {
 		p.mu.Lock()
 		x, tv := p.pairing, p.pairTV
@@ -224,16 +206,18 @@ func (p *player) pair(pin string) error {
 		if x == nil {
 			return errors.New("press the power button first")
 		}
-		if !pinRE.MatchString(pin) {
-			return errors.New("type the number that the TV shows")
+		keys, err := x.Grant(code)
+		if errors.Is(err, androidtv.ErrCode) {
+			return err // it can be typed again
 		}
-		keys, err := x.Grant(ctx, pin)
-		if err != nil {
-			return err
-		}
+		x.Close()
 		p.mu.Lock()
 		p.pairing = nil
 		p.mu.Unlock()
+		if err != nil {
+			log.Printf("pairing: %v", err)
+			return errors.New("the TV gave up waiting. Press the power button for a new code")
+		}
 		return p.app.savePowerKeys(tv, keys)
 	})
 }

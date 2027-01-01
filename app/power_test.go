@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/huseinzol05/homeflix/androidtv"
 	"github.com/huseinzol05/homeflix/cast"
-	"github.com/huseinzol05/homeflix/philips"
 )
 
 func TestPowerKeys(t *testing.T) {
@@ -16,11 +16,11 @@ func TestPowerKeys(t *testing.T) {
 	if a.powerKeys(one) != nil {
 		t.Error("keys out of nowhere")
 	}
-	if err := a.savePowerKeys(one, &philips.Keys{User: "u", Pass: "p"}); err != nil {
+	if err := a.savePowerKeys(one, &androidtv.Keys{Cert: "c", Key: "k"}); err != nil {
 		t.Fatal(err)
 	}
 	one.Addr = "192.168.1.99:8009" // another address, the same TV
-	if k := a.powerKeys(one); k == nil || k.Pass != "p" {
+	if k := a.powerKeys(one); k == nil || k.Key != "k" {
 		t.Errorf("keys %+v", k)
 	}
 	if a.powerKeys(two) != nil {
