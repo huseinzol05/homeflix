@@ -57,28 +57,24 @@ func (a *App) savePowerKeys(d cast.Device, k *philips.Keys) error {
 // whether the TV has to be paired first; then it shows a PIN.
 func (p *player) power() (pair bool, err error) {
 	err = p.do("Asking the TV", func(ctx context.Context) error {
-		tv := p.app.tv()
-		if tv.Addr == "" {
-			return errors.New("choose a TV first")
+		c, err := p.connect(ctx, false)
+		if err != nil { // off
+			_, err := p.connect(ctx, true)
+			return err
 		}
+		tv := p.app.tv()
 		host, _, err := net.SplitHostPort(tv.Addr)
 		if err != nil {
 			return err
 		}
 		keys := p.app.powerKeys(tv)
-		c, err := net.DialTimeout("tcp", tv.Addr, 1500*time.Millisecond)
-		if err != nil { // off, or at another address
-			_, err := p.connect(ctx, true)
-			return err
-		}
-		c.Close()
 		if keys == nil {
 			if !philips.Supported(ctx, host) {
 				return errors.New("only Philips Android TVs can be switched off from here")
 			}
 			x, err := philips.Pair(ctx, host)
 			if err != nil {
-				return err
+				return stuck(err)
 			}
 			p.mu.Lock()
 			p.pairing, p.pairTV = x, tv
@@ -86,9 +82,9 @@ func (p *player) power() (pair bool, err error) {
 			pair = true
 			return nil
 		}
+		was := c.Status().Standby
 		p.save()
-		err = philips.Power(ctx, host, keys)
-		switch {
+		switch err = philips.Power(ctx, host, keys); {
 		case errors.Is(err, philips.ErrChanged):
 			p.app.findTV(ctx)
 			return err
@@ -98,15 +94,38 @@ func (p *player) power() (pair bool, err error) {
 			}
 			return errors.New("the TV has forgotten this computer. Press the button again to pair it")
 		case err != nil:
-			log.Printf("power: %v", err)
-			return errors.New("the TV's remote control service does not answer. Try again in a minute; if that does not help, take the TV off the power for a moment")
+			return stuck(err)
 		}
-		p.mu.Lock()
-		p.sess = nil // or the watcher would start it again
-		p.mu.Unlock()
-		return nil
+		if !was {
+			p.mu.Lock()
+			p.sess = nil // or the watcher would start it again
+			p.mu.Unlock()
+		}
+		return switched(ctx, c, was)
 	})
 	return pair, err
+}
+
+// switched waits until the TV is no longer how it was. One that is off may also
+// stop answering.
+func switched(ctx context.Context, c *cast.Client, was bool) error {
+	for range 20 {
+		quick, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := c.Refresh(quick)
+		cancel()
+		if c.Status().Standby != was || err != nil && !was {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return errors.New("the TV took the command but did not switch")
+}
+
+// stuck explains a TV whose service does not answer. Nothing but switching the
+// TV gets it going again.
+func stuck(err error) error {
+	log.Printf("power: %v", err)
+	return errors.New("the TV's remote control service is stuck. Switch the TV off and on once with its own remote, then try again")
 }
 
 var pinRE = regexp.MustCompile(`^[0-9]{4,8}$`)

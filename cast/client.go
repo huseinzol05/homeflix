@@ -49,6 +49,7 @@ type Status struct {
 	Muted      bool    `json:"muted"`
 	App        string  `json:"app"`
 	Rate       float64 `json:"rate"`
+	Standby    bool    `json:"standby"` // the screen is off
 }
 
 // Client is one connection to a Cast device.
@@ -248,6 +249,7 @@ func (e *Error) Error() string {
 
 type receiverStatus struct {
 	Status struct {
+		Standby      bool `json:"isStandBy"`
 		Applications []struct {
 			AppID       string `json:"appId"`
 			DisplayName string `json:"displayName"`
@@ -269,6 +271,7 @@ func (c *Client) onReceiverStatus(raw json.RawMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.status.Volume, c.status.Muted = s.Status.Volume.Level, s.Status.Volume.Muted
+	c.status.Standby = s.Status.Standby
 	c.status.App = ""
 	transport, session := "", ""
 	for _, a := range s.Status.Applications {
