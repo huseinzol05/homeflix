@@ -23,9 +23,12 @@ Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with
 | Picture sent | Speed | Time lost |
 |---|---|---|
 | 4K HEVC, 16 Mbps | 98.4 to 98.9% | 496 to 821 ms in about 45 s, in freezes of up to 184 ms per 5 s |
-| 1080p HEVC, 8 Mbps | 99.99% | 48 ms in 44 s |
+| 1080p HEVC, 8 Mbps, first 45 s | 99.99% | 48 ms in 44 s |
+| 1080p HEVC, 8 Mbps, later minutes | 99.5 to 99.6% | 279 to 316 ms in 57 s, in hiccups of up to 195 ms per 5 s |
 
-So 1080p is the default, and the player's picture menu has 4K for TVs that can take it. The clock shows freezes, not single dropped frames, and it does not show the slight unevenness of 24 fps film on a 60 Hz screen; the TV's own motion setting deals with that.
+The Mac is not what holds it back: it converts 1080p about 10 times faster than real time, with even frames and no gaps in the sound, and Wi-Fi was steady in the same minute. What is left happens on the TV and is not solved yet. Still to compare, on a free TV: a prepared file against a live stream, H.264 against HEVC, and the TV's own DLNA player, which does not run in its browser engine.
+
+1080p is smoother but not perfect, so it is the default, and the player's picture menu has 4K for TVs that can take it. The clock shows freezes, not single dropped frames, and it does not show the slight unevenness of 24 fps film on a 60 Hz screen; the TV's own motion setting deals with that.
 
 ## Sound in sync
 
