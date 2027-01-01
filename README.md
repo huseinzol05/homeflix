@@ -16,6 +16,17 @@ The page opens at http://localhost:8484. It lists videos over 100 MB from Downlo
 
 Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with the same name next to it. Picture subtitles (PGS, VobSub) are not supported.
 
+## Smooth picture
+
+`cmd/castwatch` measures how smoothly the TV plays, without touching the movie: it asks the player for its clock several times a second and compares that with real time. On the Philips TV, the same movie gave:
+
+| Picture sent | Speed | Time lost |
+|---|---|---|
+| 4K HEVC, 16 Mbps | 98.4 to 98.9% | 496 to 821 ms in about 45 s, in freezes of up to 184 ms per 5 s |
+| 1080p HEVC, 8 Mbps | 99.99% | 48 ms in 44 s |
+
+So 1080p is the default, and the player's picture menu has 4K for TVs that can take it. The clock shows freezes, not single dropped frames, and it does not show the slight unevenness of 24 fps film on a 60 Hz screen; the TV's own motion setting deals with that.
+
 ## Sound in sync
 
 `go test ./media` converts a clip that flashes and beeps at the same moment and fails if they end up more than 15 ms apart. It measures the stream, not the TV: if a TV or soundbar adds its own delay, move the sound with the timing menu in the player.
@@ -27,7 +38,7 @@ Tested on a Philips 55PUT8215 (Android TV) with `cmd/castprobe`, which reports w
 | Stream | Result |
 |---|---|
 | H.264 8-bit MP4, 1080p and 4K | plays |
-| HEVC 8-bit MP4, 4K | plays |
+| HEVC 8-bit MP4, 4K | plays, with small freezes |
 | HEVC 10-bit, MP4 or MKV | fails |
 | HLS, TS or fMP4 | loads one segment, then hangs |
 | Fragmented MP4 with `empty_moov`, sent while converting | plays |

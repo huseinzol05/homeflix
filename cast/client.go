@@ -171,8 +171,8 @@ func (c *Client) read() {
 			c.mu.Lock()
 			delete(c.connected, m.source)
 			if m.source == c.transport {
-				c.transport, c.session, c.mediaID = "", "", 0
-				c.status.State = "IDLE"
+				c.transport, c.session = "", ""
+				c.clearMedia()
 			}
 			c.mu.Unlock()
 		case "RECEIVER_STATUS":
@@ -278,9 +278,15 @@ func (c *Client) onReceiverStatus(raw json.RawMessage) {
 		}
 	}
 	if transport != c.transport {
-		c.transport, c.session, c.mediaID = transport, session, 0
-		c.status.State, c.status.URL = "IDLE", ""
+		c.transport, c.session = transport, session
+		c.clearMedia()
 	}
+}
+
+// clearMedia forgets the last player's state. c.mu must be held.
+func (c *Client) clearMedia() {
+	c.mediaID = 0
+	c.status.State, c.status.IdleReason, c.status.URL, c.status.Time, c.status.Duration = "IDLE", "", "", 0, 0
 }
 
 func (c *Client) onMediaStatus(source string, raw json.RawMessage) {
@@ -297,15 +303,19 @@ func (c *Client) onMediaStatus(source string, raw json.RawMessage) {
 			} `json:"media"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &s) != nil || len(s.Status) == 0 {
+	if json.Unmarshal(raw, &s) != nil {
 		return
 	}
-	m := s.Status[0]
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if source != c.transport {
 		return
 	}
+	if len(s.Status) == 0 {
+		c.clearMedia()
+		return
+	}
+	m := s.Status[0]
 	c.mediaID = m.ID
 	c.status.State, c.status.IdleReason, c.status.Time = m.State, m.IdleReason, m.CurrentTime
 	c.status.Rate = m.Rate
@@ -472,8 +482,10 @@ func (c *Client) Stop(ctx context.Context) error {
 	if session == "" {
 		return nil
 	}
-	return c.request(ctx, receiverID, nsReceiver, map[string]any{"type": "STOP", "sessionId": session}, func(t string, _ json.RawMessage) (bool, error) {
-		return t == "RECEIVER_STATUS", nil
+	return c.request(ctx, receiverID, nsReceiver, map[string]any{"type": "STOP", "sessionId": session}, func(string, json.RawMessage) (bool, error) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.session != session, nil
 	})
 }
 
@@ -481,4 +493,14 @@ func (c *Client) Stop(ctx context.Context) error {
 func (c *Client) SetVolume(ctx context.Context, level float64) error {
 	return c.request(ctx, receiverID, nsReceiver, map[string]any{"type": "SET_VOLUME", "volume": map[string]any{"level": min(max(level, 0), 1)}},
 		func(t string, _ json.RawMessage) (bool, error) { return t == "RECEIVER_STATUS", nil })
+}
+
+// Position asks the player for its clock and returns the answer as it came.
+func (c *Client) Position(ctx context.Context) (seconds float64, state string, err error) {
+	if err := c.Refresh(ctx); err != nil {
+		return 0, "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.status.Time, c.status.State, nil
 }

@@ -77,36 +77,36 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 </head>
 <body>
 <svg hidden>
-<symbol id="play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></symbol>
-<symbol id="pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
-<symbol id="stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol>
-<symbol id="info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16m-1 6h2v7h-2zm0-3h2v2h-2z"/></symbol>
-<symbol id="x" viewBox="0 0 24 24"><path d="m5.6 4.2 6.4 6.4 6.4-6.4 1.4 1.4-6.4 6.4 6.4 6.4-1.4 1.4-6.4-6.4-6.4 6.4-1.4-1.4 6.4-6.4-6.4-6.4z"/></symbol>
-<symbol id="vol" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm12-1v8a5 5 0 0 0 0-8"/></symbol>
-<symbol id="tv" viewBox="0 0 24 24"><path d="M2 4h20v13H2zm2 2v9h16V6zm3 13h10v2H7z"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16m-1 6h2v7h-2zm0-3h2v2h-2z"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="m5.6 4.2 6.4 6.4 6.4-6.4 1.4 1.4-6.4 6.4 6.4 6.4-1.4 1.4-6.4-6.4-6.4 6.4-1.4-1.4 6.4-6.4-6.4-6.4z"/></symbol>
+<symbol id="i-vol" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm12-1v8a5 5 0 0 0 0-8"/></symbol>
+<symbol id="i-tv" viewBox="0 0 24 24"><path d="M2 4h20v13H2zm2 2v9h16V6zm3 13h10v2H7z"/></symbol>
 </svg>
 
 <header id="head">
   <span class="logo">Homeflix</span>
   <input id="search" type="search" placeholder="Search movies" aria-label="Search movies">
-  <button class="top" id="settings"><span class="dot" id="dot"></span><svg><use href="#tv"/></svg><span id="tvname">Choose a TV</span></button>
+  <button class="top" id="settings"><span class="dot" id="dot"></span><svg><use href="#i-tv"/></svg><span id="tvname">Choose a TV</span></button>
 </header>
 
 <main>
   <div id="hero" hidden><div>
     <h1 id="htitle"></h1><div class="meta" id="hmeta"></div>
-    <div class="row-btn"><button class="btn main" id="hplay"><svg><use href="#play"/></svg><span id="hplaytext">Play on TV</span></button>
-    <button class="btn" id="hinfo"><svg><use href="#info"/></svg>More info</button></div>
+    <div class="row-btn"><button class="btn main" id="hplay"><svg><use href="#i-play"/></svg><span id="hplaytext">Play on TV</span></button>
+    <button class="btn" id="hinfo"><svg><use href="#i-info"/></svg>More info</button></div>
   </div></div>
   <div class="empty" id="empty" hidden><h1 id="emptyh">Looking for movies</h1><p id="emptyp"></p><button class="btn main" id="emptyadd">Add a folder</button></div>
   <div id="rows"></div>
 </main>
 
 <dialog id="detail" aria-labelledby="dtitle">
-  <div class="cover" id="dcover"><h2 id="dtitle"></h2><button class="close" data-close aria-label="Close"><svg><use href="#x"/></svg></button></div>
+  <div class="cover" id="dcover"><h2 id="dtitle"></h2><button class="close" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
   <div class="body">
     <div class="meta" id="dmeta"></div>
-    <div class="row-btn"><button class="btn main" id="dplay"><svg><use href="#play"/></svg><span id="dplaytext"></span></button><button class="btn" id="drestart">Play from the start</button></div>
+    <div class="row-btn"><button class="btn main" id="dplay"><svg><use href="#i-play"/></svg><span id="dplaytext"></span></button><button class="btn" id="drestart">Play from the start</button></div>
     <label class="f" for="dsub">Subtitles<select id="dsub"></select></label>
     <div class="box"><p><strong id="preph"></strong><span id="prepp"></span></p><button class="btn" id="prepb"></button></div>
     <p class="path" id="dpath"></p>
@@ -114,7 +114,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 </dialog>
 
 <dialog id="setup" aria-labelledby="stitle">
-  <div class="body" style="padding-top:20px"><button class="close" data-close aria-label="Close"><svg><use href="#x"/></svg></button>
+  <div class="body" style="padding-top:20px"><button class="close" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button>
     <h2 id="stitle">TV and folders</h2>
     <label class="f">TVs on this network</label><ul class="list" id="tvs"></ul>
     <label class="f">Movie folders</label><ul class="list" id="folders"></ul>
@@ -126,14 +126,15 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
   <div class="line"><span id="t0">0:00</span><input id="seek" type="range" min="0" step="1" aria-label="Position"><span id="t1"></span></div>
   <div class="ctl">
     <button id="back" aria-label="Back 10 seconds">−10 s</button>
-    <button id="toggle" aria-label="Pause"><svg><use id="toggleicon" href="#pause"/></svg></button>
+    <button id="toggle" aria-label="Pause"><svg><use id="toggleicon" href="#i-pause"/></svg></button>
     <button id="fwd" aria-label="Forward 30 seconds">+30 s</button>
-    <button id="stop" aria-label="Stop"><svg><use href="#stop"/></svg></button>
+    <button id="stop" aria-label="Stop"><svg><use href="#i-stop"/></svg></button>
     <div class="who"><span id="nowtitle"></span><small id="nowstate"></small></div>
     <select id="sub" aria-label="Subtitles"></select>
     <select id="rate" aria-label="Speed"><option value="0.5">0.5× speed</option><option value="0.75">0.75× speed</option><option value="1">Normal speed</option><option value="1.25">1.25× speed</option><option value="1.5">1.5× speed</option><option value="2">2× speed</option></select>
     <select id="sync" aria-label="Sound timing"></select>
-    <label class="vol"><svg><use href="#vol"/></svg><input id="vol" type="range" min="0" max="100" aria-label="TV volume"></label>
+    <select id="quality" aria-label="Picture"><option value="1920">Smooth (1080p)</option><option value="3840">Full 4K</option></select>
+    <label class="vol"><svg><use href="#i-vol"/></svg><input id="vol" type="range" min="0" max="100" aria-label="TV volume"></label>
   </div>
 </div>
 <div id="toast" role="status" hidden></div>
@@ -211,7 +212,7 @@ function drawPrep(){
   if(p.id===m.id){$('preph').textContent=`Preparing, ${Math.floor(p.done*100)}%`;$('prepp').textContent=p.waiting?'On hold while the TV is playing a movie.':'You can close this window.';b.textContent='Cancel';b.onclick=()=>post('unprepare',{id:m.id}).then(load);return}
   if(m.queued){$('preph').textContent='Waiting to be prepared';$('prepp').textContent='Another movie is first.';b.textContent='Cancel';b.onclick=()=>post('unprepare',{id:m.id}).then(load);return}
   $('preph').textContent='Want to use the TV remote to skip?';
-  $('prepp').textContent=`It plays right away, converted as you watch, and you skip from this page. Prepare it first and the TV remote can skip too. The copy takes about ${Math.max(1,Math.round(m.duration*(m.width>2000?12.2:m.width>1300?7.2:4.2)/8000))} GB.`;
+  $('prepp').textContent=`It plays right away, converted as you watch, and you skip from this page. Prepare it first and the TV remote can skip too. The copy takes about ${Math.max(1,Math.round(m.duration*(m.width>2000&&st?.full4K?12.2:m.width>1300?8.2:4.2)/8000))} GB.`;
   b.textContent='Prepare for TV';b.onclick=()=>post('prepare',{id:m.id}).then(load);
 }
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
@@ -237,7 +238,7 @@ $('seek').onchange=()=>{post('seek',{value:+$('seek').value}).then(()=>drag=fals
 $('back').onclick=()=>post('seek',{value:st.player.time-10});$('fwd').onclick=()=>post('seek',{value:st.player.time+30});
 $('toggle').onclick=()=>post(st.player.state==='PAUSED'?'resume':'pause');$('stop').onclick=()=>post('stop').then(load);
 $('vol').oninput=()=>volDrag=true;$('vol').onchange=()=>post('volume',{value:$('vol').value/100}).then(()=>volDrag=false);
-$('rate').onchange=()=>post('rate',{value:+$('rate').value});$('sync').onchange=()=>post('sync',{value:+$('sync').value});
+$('rate').onchange=()=>post('rate',{value:+$('rate').value});$('quality').onchange=()=>post('quality',{value:+$('quality').value}).then(load);$('sync').onchange=()=>post('sync',{value:+$('sync').value});
 $('sub').onchange=()=>{const i=+$('sub').value,m=find(st.player.movie);localStorage.setItem('sub',i<0?'':m.subs[i].label);post('subtitle',{sub:i})};
 
 let subFor='';
@@ -251,9 +252,9 @@ function drawNow(){
   $('nowtitle').textContent=m.title;$('t1').textContent=clock(p.duration);$('seek').max=Math.floor(p.duration);
   if(!drag){$('seek').value=p.time;$('t0').textContent=clock(p.time)}
   if(!volDrag)$('vol').value=p.volume*100;
-  const paused=p.state==='PAUSED';$('toggleicon').setAttribute('href',paused?'#play':'#pause');$('toggle').setAttribute('aria-label',paused?'Play':'Pause');
+  const paused=p.state==='PAUSED';$('toggleicon').setAttribute('href',paused?'#i-play':'#i-pause');$('toggle').setAttribute('aria-label',paused?'Play':'Pause');
   if(subFor!==m.id){subFor=m.id;$('sub').innerHTML='<option value="-1">Subtitles off</option>'+m.subs.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join('')}
-  for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync]])if(document.activeElement!==$(id))$(id).value=v;
+  for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync],['quality',st.full4K?3840:1920]])if(document.activeElement!==$(id))$(id).value=v;
 }
 async function tick(){try{st=await get('/api/state');drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}
 async function load(){try{const l=await get('/api/library'),k=JSON.stringify(l);if(k!==lastLib){lastLib=k;lib=l;draw()}}catch{}}

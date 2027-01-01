@@ -29,9 +29,11 @@ type session struct {
 	base  float64 // where the stream starts in the movie
 	sub   int     // subtitle index, -1 for none
 	sync  int     // milliseconds the sound is moved
+	width int     // widest picture to send
 	rate  float64
 	pos   float64
-	tries int
+	tries int // restarts since it last played well
+	good  int // seconds played since the last start
 }
 
 // player keeps one movie going on one TV.
@@ -123,6 +125,11 @@ func (p *player) setBusy(s string) { p.mu.Lock(); p.busy = s; p.mu.Unlock() }
 func (p *player) do(busy string, f func(context.Context) error) error {
 	p.op.Lock()
 	defer p.op.Unlock()
+	return p.locked(busy, f)
+}
+
+// locked is do for callers that hold p.op.
+func (p *player) locked(busy string, f func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
 	p.setBusy(busy)
@@ -160,12 +167,13 @@ func (p *player) load(ctx context.Context, x *session) error {
 	}
 	b := make([]byte, 12)
 	rand.Read(b)
-	x.token, x.base, x.file = hex.EncodeToString(b), x.pos, ""
+	x.pos, x.width = x.movie.OnFrame(x.pos), p.app.width()
+	x.token, x.base, x.file, x.good = hex.EncodeToString(b), x.pos, "", 0
 	start := 0.0
 	if x.sync == 0 {
-		if prepared := media.PreparedPath(x.movie, p.app.preparedDir()); exists(prepared) {
+		if prepared := media.PreparedPath(x.movie, p.app.preparedDir(), x.width); exists(prepared) {
 			x.file = prepared
-		} else if x.movie.Direct {
+		} else if x.movie.Direct && x.movie.Width <= x.width {
 			x.file = x.movie.Path
 		}
 	}
@@ -296,64 +304,81 @@ func (p *player) watch() {
 		if x == nil || c == nil || !p.op.TryLock() {
 			continue
 		}
-		lost := false
-		select {
-		case <-c.Done():
-			lost = true
-		default:
-			if i%10 == 0 {
-				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-				c.Refresh(ctx)
-				cancel()
-			}
-		}
-		s := c.Status()
-		p.mu.Lock()
-		same := p.sess == x
-		if same && s.Time > 0 && s.State != "IDLE" {
-			if s.Time > 60 {
-				x.tries = 0
-			}
-			x.pos = min(x.base+s.Time, x.movie.Duration)
-		}
-		p.mu.Unlock()
+		p.follow(c, x, i%10 == 0)
 		p.op.Unlock()
-		if !same {
-			continue
-		}
-		if i%10 == 0 {
-			p.save()
-		}
-		early := x.pos < x.movie.Duration-30
-		switch {
-		case (lost || s.State == "IDLE" && (s.IdleReason == "ERROR" || s.IdleReason == "FINISHED" && early)) && x.tries < 3:
-			log.Printf("the stream broke at %.0fs (%s), starting it again", x.pos, s.IdleReason)
-			p.do("Reconnecting", func(ctx context.Context) error {
-				p.mu.Lock()
-				same := p.sess == x
-				p.mu.Unlock()
-				if !same {
-					return nil
-				}
-				next := *x
-				next.tries++
-				err := p.load(ctx, &next)
-				if err != nil {
-					p.mu.Lock()
-					p.sess = &next
-					p.mu.Unlock()
-				}
-				return err
-			})
-		case lost || s.State == "IDLE":
-			p.save()
-			p.mu.Lock()
-			if p.sess == x {
-				p.sess = nil
-			}
-			p.mu.Unlock()
+	}
+}
+
+// follow does one second of watching. The caller holds p.op, so no command can
+// change the session between reading the TV's state and acting on it.
+func (p *player) follow(c *cast.Client, x *session, refresh bool) {
+	lost := false
+	select {
+	case <-c.Done():
+		lost = true
+	default:
+		if refresh {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			c.Refresh(ctx)
+			cancel()
 		}
 	}
+	s := c.Status()
+	p.mu.Lock()
+	if p.sess != x {
+		p.mu.Unlock()
+		return
+	}
+	if !lost && s.State != "IDLE" && s.Time > 0 {
+		x.pos = min(x.base+s.Time, x.movie.Duration)
+		if s.State == "PLAYING" {
+			if x.good++; x.good > 60 {
+				x.tries = 0
+			}
+		}
+	}
+	pos, tries := x.pos, x.tries
+	p.mu.Unlock()
+	if refresh {
+		p.save()
+	}
+	if !lost && s.State != "IDLE" {
+		return
+	}
+	// The remote's stop button gives CANCELLED, or no reason when it closes the player.
+	broken := lost || s.IdleReason == "ERROR" || s.IdleReason == "FINISHED" && pos < x.movie.Duration-30
+	if !broken || tries >= 3 {
+		p.save()
+		p.mu.Lock()
+		p.sess = nil
+		p.mu.Unlock()
+		return
+	}
+	log.Printf("the stream broke at %.0fs (%s), starting it again", pos, s.IdleReason)
+	for broken = true; broken && tries < 3; {
+		tries++
+		next := *x
+		next.tries = tries
+		broken = p.locked("Reconnecting", func(ctx context.Context) error { return p.load(ctx, &next) }) != nil
+		if broken {
+			time.Sleep(2 * time.Second)
+		}
+	}
+}
+
+// choose switches to another TV.
+func (p *player) choose(d cast.Device) error {
+	return p.do("", func(context.Context) error {
+		p.mu.Lock()
+		playing := p.sess != nil
+		p.mu.Unlock()
+		if playing {
+			return errors.New("stop the movie first")
+		}
+		p.disconnect()
+		p.app.update(func(s *settings) { s.TV = d })
+		return nil
+	})
 }
 
 // listen opens the port the TV fetches from, on the network the TV is on.
@@ -406,6 +431,7 @@ func (p *player) serveTV(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		log.Printf("the TV fetched the %s subtitles", x.movie.Subs[i].Label)
 		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 		w.Write(media.Shift(b, x.base))
 		return
@@ -435,7 +461,7 @@ func (p *player) serveTV(w http.ResponseWriter, r *http.Request) {
 	}
 	p.app.live.Add(1)
 	defer p.app.live.Add(-1)
-	if err := media.Convert(r.Context(), w, x.movie, x.base, x.sync); err != nil {
+	if err := media.Convert(r.Context(), w, x.movie, x.base, x.sync, x.width); err != nil {
 		log.Print(err)
 	}
 }

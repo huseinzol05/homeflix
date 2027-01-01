@@ -31,6 +31,7 @@ type settings struct {
 	Folders  []string           `json:"folders"`
 	TV       cast.Device        `json:"tv"`
 	SyncMS   int                `json:"syncMs"`
+	Full4K   bool               `json:"full4K"` // send 4K, which not every TV plays smoothly
 	Progress map[string]float64 `json:"progress"`
 	Watched  map[string]int64   `json:"watched"` // when each movie was last played
 }
@@ -97,6 +98,15 @@ func (a *App) cacheDir() string     { return a.cache }
 func (a *App) tv() string           { a.mu.Lock(); defer a.mu.Unlock(); return a.set.TV.Addr }
 func (a *App) sync() int            { a.mu.Lock(); defer a.mu.Unlock(); return a.set.SyncMS }
 
+func (a *App) width() int { a.mu.Lock(); defer a.mu.Unlock(); return a.set.width() }
+
+func (s *settings) width() int {
+	if s.Full4K {
+		return 3840
+	}
+	return 1920
+}
+
 // update changes the settings and saves them.
 func (a *App) update(f func(*settings)) {
 	a.mu.Lock()
@@ -136,8 +146,22 @@ func (a *App) findTV() {
 
 func (a *App) scanLoop() {
 	t := time.NewTicker(5 * time.Minute)
+	tried := map[string]bool{}
 	for {
 		a.scan()
+		a.mu.Lock()
+		movies := a.movies
+		a.mu.Unlock()
+		for _, m := range movies {
+			key := fmt.Sprint(m.ID, m.Modified)
+			if tried[key] || a.live.Load() > 0 {
+				continue
+			}
+			tried[key] = true
+			if err := media.WarmVTT(context.Background(), m, a.cache); err != nil {
+				log.Print(err)
+			}
+		}
 		select {
 		case <-t.C:
 		case <-a.rescan:
@@ -166,6 +190,10 @@ func (a *App) scan() {
 				log.Print(err) // often a download that is not finished
 				continue
 			}
+		} else {
+			fresh := *m // others may be reading the old one
+			fresh.RefreshSidecars()
+			m = &fresh
 		}
 		list = append(list, m)
 	}
@@ -194,19 +222,21 @@ func (a *App) prepareLoop() {
 			a.mu.Unlock()
 			continue
 		}
+		ctx, cancel := context.WithCancel(context.Background())
 		id := a.queue[0]
 		a.queue = a.queue[1:]
-		a.mu.Unlock()
-		m := a.movie(id)
-		if m == nil {
-			continue
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		a.mu.Lock()
 		a.prep = prep{ID: id, cancel: cancel}
 		a.mu.Unlock()
+		m, width := a.movie(id), a.width()
+		if m == nil {
+			cancel()
+			a.mu.Lock()
+			a.prep = prep{}
+			a.mu.Unlock()
+			continue
+		}
 		finished := make(chan struct{})
-		err := media.Prepare(ctx, m, a.preparedDir(), func(proc *os.Process) {
+		err := media.Prepare(ctx, m, a.preparedDir(), width, func(proc *os.Process) {
 			go a.holdWhileLive(proc, finished)
 		}, func(sec float64) {
 			a.mu.Lock()
@@ -214,8 +244,11 @@ func (a *App) prepareLoop() {
 			a.mu.Unlock()
 		})
 		close(finished)
-		cancel()
 		a.mu.Lock()
+		if err == nil && ctx.Err() != nil { // cancelled just as it finished
+			os.Remove(media.PreparedPath(m, a.preparedDir(), width))
+		}
+		cancel()
 		a.prep = prep{}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			a.prep.Error = err.Error()
@@ -291,7 +324,7 @@ func (a *App) unprepare(id string) error {
 	if s := a.player.state(); s.Movie == id {
 		return errors.New("stop the movie first")
 	}
-	if err := os.Remove(media.PreparedPath(m, a.preparedDir())); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(media.PreparedPath(m, a.preparedDir(), a.width())); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	return nil
@@ -332,7 +365,7 @@ func (a *App) Handler() http.Handler {
 		a.mu.Lock()
 		cards := []card{}
 		for _, m := range a.movies {
-			c := card{Movie: m, Folder: filepath.Base(filepath.Dir(m.Path)), Progress: a.set.Progress[m.ID], Watched: a.set.Watched[m.ID], Prepared: exists(media.PreparedPath(m, a.preparedDir()))}
+			c := card{Movie: m, Folder: filepath.Base(filepath.Dir(m.Path)), Progress: a.set.Progress[m.ID], Watched: a.set.Watched[m.ID], Prepared: exists(media.PreparedPath(m, a.preparedDir(), a.set.width()))}
 			for _, q := range a.queue {
 				c.Queued = c.Queued || q == m.ID
 			}
@@ -345,7 +378,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		s := a.player.state()
 		a.mu.Lock()
-		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS}
+		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "full4K": a.set.Full4K}
 		a.mu.Unlock()
 		reply(w, out, nil)
 	})
@@ -420,6 +453,11 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		if p.state().Movie != "" {
 			err = p.change("Moving the sound", func(_ context.Context, _ *cast.Client, x *session) (bool, error) { x.sync = ms; return true, nil })
 		}
+	case "quality":
+		a.update(func(s *settings) { s.Full4K = in.Value > 1920 })
+		if p.state().Movie != "" {
+			err = p.change("Changing quality", func(context.Context, *cast.Client, *session) (bool, error) { return true, nil })
+		}
 	case "tv":
 		host, port, e := net.SplitHostPort(in.Addr)
 		if ip := net.ParseIP(host); e != nil || ip == nil || !ip.IsPrivate() {
@@ -430,12 +468,7 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 			err = e
 			break
 		}
-		if p.state().Movie != "" {
-			err = errors.New("stop the movie first")
-			break
-		}
-		p.disconnect()
-		a.update(func(s *settings) { s.TV = cast.Device{Name: in.Name, Addr: in.Addr} })
+		err = p.choose(cast.Device{Name: in.Name, Addr: in.Addr})
 	case "prepare":
 		err = a.prepare(in.ID)
 	case "unprepare":

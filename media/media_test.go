@@ -59,7 +59,7 @@ func TestSync(t *testing.T) {
 		sync  int
 	}{{0, 0}, {3, 0}, {7.77, 0}, {3, 200}, {3, -200}} {
 		var out bytes.Buffer
-		if err := Convert(context.Background(), &out, m, c.start, c.sync); err != nil {
+		if err := Convert(context.Background(), &out, m, m.OnFrame(c.start), c.sync, 1920); err != nil {
 			t.Fatal(err)
 		}
 		gap := beepAfterFlash(t, out.Bytes()) * 1000
@@ -69,10 +69,10 @@ func TestSync(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	if err := Prepare(context.Background(), m, dir, func(*os.Process) {}, func(float64) {}); err != nil {
+	if err := Prepare(context.Background(), m, dir, 1920, func(*os.Process) {}, func(float64) {}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(PreparedPath(m, dir))
+	b, err := os.ReadFile(PreparedPath(m, dir, 1920))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestSync(t *testing.T) {
 	if math.Abs(gap) > 15 {
 		t.Errorf("prepared file: sound is %.1f ms off", gap)
 	}
-	if p, err := Probe(context.Background(), PreparedPath(m, dir)); err != nil || !p.Direct {
+	if p, err := Probe(context.Background(), PreparedPath(m, dir, 1920)); err != nil || !p.Direct {
 		t.Errorf("the prepared file must play as it is: %+v %v", p, err)
 	}
 }
