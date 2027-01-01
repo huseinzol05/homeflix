@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"testing"
+	"time"
 )
 
 // tv is a TV that knows one computer once it is paired.
@@ -18,6 +19,7 @@ type tv struct {
 	known []byte
 	code  chan string
 	keys  chan uint64
+	off   bool
 }
 
 func (s *tv) listen(t *testing.T, serve func(*tls.Conn) error) string {
@@ -79,6 +81,14 @@ func (s *tv) remote(c *tls.Conn) error {
 	} else if p, _ := parse(m[9].data); p.number(1) != 7 {
 		return errors.New("no answer to the ping")
 	}
+	if s.off {
+		send(c, field(40, number(1, 0)))
+		if m, err := receive(c); err == nil {
+			t := m[10]
+			s.keys <- uint64(len(t.data)) + 1000
+		}
+		return nil
+	}
 	send(c, field(40, number(1, 1)))
 	m, err := receive(c)
 	if err != nil {
@@ -86,10 +96,11 @@ func (s *tv) remote(c *tls.Conn) error {
 	}
 	k, _ := parse(m[10].data)
 	s.keys <- k.number(1)
-	return nil
+	send(c, field(50, number(1, 2))) // something else in between
+	return send(c, field(40, number(1, 0)))
 }
 
-func TestPairAndSleep(t *testing.T) {
+func TestPairAndOff(t *testing.T) {
 	k, err := newKeys()
 	if err != nil {
 		t.Fatal(err)
@@ -122,15 +133,24 @@ func TestPairAndSleep(t *testing.T) {
 		t.Error("the TV's certificate was not kept")
 	}
 	addr := s.listen(t, s.remote)
-	if err := press(ctx, addr, mine, keySleep); err != nil {
+	if err := off(ctx, addr, mine); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-s.keys; got != 223 {
+	if got := <-s.keys; got != 26 {
 		t.Errorf("key %d", got)
+	}
+	s.off = true
+	if err := off(ctx, addr, mine); err != nil {
+		t.Error(err)
+	}
+	select {
+	case k := <-s.keys:
+		t.Errorf("a TV that is off got a key (%d): that switches it on", k)
+	case <-time.After(200 * time.Millisecond):
 	}
 	other := *mine
 	other.TV = "00"
-	if err := press(ctx, addr, &other, keySleep); !errors.Is(err, ErrChanged) {
+	if err := off(ctx, addr, &other); !errors.Is(err, ErrChanged) {
 		t.Errorf("another TV: %v", err)
 	}
 }
@@ -155,7 +175,7 @@ func TestRefused(t *testing.T) {
 		}
 	}()
 	me, _ := newKeys()
-	if err := press(context.Background(), l.Addr().String(), me, keySleep); !errors.Is(err, ErrRefused) {
+	if err := off(context.Background(), l.Addr().String(), me); !errors.Is(err, ErrRefused) {
 		t.Error(err)
 	}
 }
@@ -168,9 +188,9 @@ func TestSilent(t *testing.T) {
 	}
 	defer l.Close()
 	me, _ := newKeys()
-	ctx, cancel := context.WithTimeout(context.Background(), 300_000_000)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if err := press(ctx, l.Addr().String(), me, keySleep); err == nil {
+	if err := off(ctx, l.Addr().String(), me); err == nil {
 		t.Error("no error")
 	}
 }

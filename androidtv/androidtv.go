@@ -27,7 +27,13 @@ const (
 	remotePort  = "6466"
 	pairingPort = "6467"
 
-	keySleep = 223 // off, and nothing when it is off already
+	// The power key, as on the TV's own remote. There is a key that only switches
+	// off, but not every TV listens to it.
+	keyPower = 26
+
+	// What Google's app says it can do: ping, keys, power, volume, links. With
+	// less, a TV ignored the power key.
+	features = 1 | 2 | 32 | 64 | 512
 )
 
 // Keys let this computer control one TV.
@@ -44,6 +50,8 @@ var (
 	ErrChanged = errors.New("another device has the address of the TV")
 	// ErrCode means that the code was wrong.
 	ErrCode = errors.New("that is not the code on the TV")
+	// ErrStillOn means that the TV did not do what it was told.
+	ErrStillOn = errors.New("the TV took the command but is still on")
 )
 
 func newKeys() (*Keys, error) {
@@ -217,24 +225,27 @@ func codeSum(client, server *x509.Certificate, code []byte) []byte {
 	return h.Sum(nil)
 }
 
-// Sleep switches the TV off. It does nothing to one that is off.
-func Sleep(ctx context.Context, host string, k *Keys) error {
-	return press(ctx, net.JoinHostPort(host, remotePort), k, keySleep)
+// Off switches the TV off and waits until it says so. It does nothing to a TV
+// that is off.
+func Off(ctx context.Context, host string, k *Keys) error {
+	return off(ctx, net.JoinHostPort(host, remotePort), k)
 }
 
-func press(ctx context.Context, addr string, k *Keys, key uint64) error {
+func off(ctx context.Context, addr string, k *Keys) error {
 	c, err := dial(ctx, addr, k)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(10 * time.Second))
-	const features = 1 | 2 | 32 // ping, keys, power
 	active, pressed := uint64(features), false
 	for {
 		m, err := receive(c)
+		if e := net.Error(nil); pressed && errors.As(err, &e) && e.Timeout() {
+			return ErrStillOn
+		}
 		if err != nil {
-			if pressed { // it was quick to go to sleep, or had nothing more to say
+			if pressed { // it went to sleep without a word
 				return nil
 			}
 			return refused(err)
@@ -258,10 +269,20 @@ func press(ctx context.Context, addr string, k *Keys, key uint64) error {
 				return err
 			}
 			say = field(9, number(1, ping.number(1)))
-		} else if _, ok := m[40]; ok && !pressed { // ready
-			pressed = true
-			say = field(10, join(number(1, key), number(2, 3))) // a short press
-			c.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+		} else if b, ok := m[40]; ok { // ready, and whether it is on
+			state, err := parse(b.data)
+			if err != nil {
+				return err
+			}
+			if state.number(1) == 0 {
+				return nil
+			}
+			if !pressed {
+				pressed = true
+				time.Sleep(settle)                                       // or the key may get lost
+				say = field(10, join(number(1, keyPower), number(2, 3))) // a short press
+				c.SetDeadline(time.Now().Add(8 * time.Second))
+			}
 		}
 		if say != nil {
 			if err := send(c, say); err != nil {
@@ -270,6 +291,8 @@ func press(ctx context.Context, addr string, k *Keys, key uint64) error {
 		}
 	}
 }
+
+const settle = 700 * time.Millisecond
 
 // What follows is the little of Protocol Buffers that is needed.
 

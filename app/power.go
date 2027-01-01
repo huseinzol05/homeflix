@@ -56,11 +56,15 @@ func (a *App) savePowerKeys(d cast.Device, k *androidtv.Keys) error {
 // whether the TV has to be paired first; then it shows a code.
 func (p *player) power() (pair bool, err error) {
 	err = p.do("Asking the TV", func(ctx context.Context) error {
-		c, err := p.connect(ctx, false)
-		if err != nil { // off
-			if c, err = p.connect(ctx, true); err != nil {
-				return err
-			}
+		p.mu.Lock()
+		off := p.tvPower == "off"
+		p.mu.Unlock()
+		c, err := p.connect(ctx, off)
+		if err != nil && !off { // it went off just now
+			c, err = p.connect(ctx, true)
+		}
+		if err != nil {
+			return err
 		}
 		if c.Status().Standby {
 			p.setBusy("Switching the TV on")
@@ -90,7 +94,7 @@ func (p *player) power() (pair bool, err error) {
 		}
 		p.setBusy("Switching the TV off")
 		p.save()
-		switch err = androidtv.Sleep(ctx, host, keys); {
+		switch err = androidtv.Off(ctx, host, keys); {
 		case errors.Is(err, androidtv.ErrChanged):
 			p.app.findTV(ctx)
 			return err
@@ -100,6 +104,8 @@ func (p *player) power() (pair bool, err error) {
 				return err
 			}
 			return errors.New("the TV has forgotten this computer. Press the button again to pair it")
+		case errors.Is(err, androidtv.ErrStillOn):
+			return err
 		case err != nil:
 			log.Printf("power: %v", err)
 			return errors.New("the TV's remote control service does not answer. Use its own remote this time")
@@ -107,7 +113,11 @@ func (p *player) power() (pair bool, err error) {
 		p.mu.Lock()
 		p.sess = nil // or the watcher would start it again
 		p.mu.Unlock()
-		return wentOff(ctx, c)
+		quick, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		c.Refresh(quick)
+		p.setPower(false)
+		return nil
 	})
 	return pair, err
 }
@@ -165,9 +175,10 @@ func (p *player) checkPower() {
 	defer cancel()
 	if c != nil {
 		if c.Refresh(ctx) == nil {
-			p.setPower(true)
+			p.setPower(!c.Status().Standby)
 			return
 		}
+		p.setPower(false)
 		c.Close()
 		p.mu.Lock()
 		p.client = nil
@@ -180,21 +191,7 @@ func (p *player) checkPower() {
 		p.client = c
 		p.mu.Unlock()
 	}
-	p.setPower(err == nil)
-}
-
-// wentOff waits until the TV is off. It may also stop answering then.
-func wentOff(ctx context.Context, c *cast.Client) error {
-	for range 20 {
-		quick, cancel := context.WithTimeout(ctx, 2*time.Second)
-		err := c.Refresh(quick)
-		cancel()
-		if err != nil || c.Status().Standby {
-			return nil
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	return errors.New("the TV took the command but is still on")
+	p.setPower(err == nil && !c.Status().Standby)
 }
 
 // pair finishes pairing with the code on the screen of the TV.

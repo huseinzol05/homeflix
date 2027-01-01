@@ -119,8 +119,8 @@ func (p *player) state() PlayerState {
 	if p.client != nil {
 		c := p.client.Status()
 		s.Online, s.Volume, s.TVApp = true, c.Volume, c.App
-		if s.Power != "" {
-			s.Power = onOff(!c.Standby)
+		if s.Power != "" && c.Standby {
+			s.Power = "off"
 		}
 		if p.sess != nil {
 			s.State = c.State
@@ -151,6 +151,12 @@ func (p *player) connect(ctx context.Context, wake bool) (*cast.Client, error) {
 	}
 	if p.app.tv().Addr == "" && !p.app.findTV(ctx) {
 		return nil, errors.New("choose a TV first")
+	}
+	p.mu.Lock()
+	off := p.tvPower == "off"
+	p.mu.Unlock()
+	if mac := p.app.tv().MAC; off && wake && mac != "" {
+		cast.Wake(mac) // now, and not after waiting for an answer
 	}
 	c, err := p.dialTV(ctx)
 	if err != nil && p.app.findTV(ctx) { // it has a new address
