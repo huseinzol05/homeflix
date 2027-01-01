@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"homeflix/app"
@@ -42,6 +44,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		<-stop
+		a.Close()
+		os.Exit(0)
+	}()
 	fmt.Println("Homeflix is at", url)
 	show()
 	log.Fatal((&http.Server{Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}).Serve(l))

@@ -129,3 +129,13 @@ func run(t *testing.T, args ...string) []byte {
 	}
 	return out
 }
+
+func TestSidecars(t *testing.T) {
+	names := map[string]int64{"/m/Film.srt": 1, "/m/Film.en.srt": 1, "/m/Film2.srt": 1, "/m/Film": 1, "/other/Film.srt": 1}
+	if got := matchSidecars("/m/Film.mkv", names); len(got) != 2 || got[0].Label != "English" || got[1].Label != "Subtitle file" {
+		t.Errorf("got %+v", got)
+	}
+	if got := matchSidecars("/m/Film.srt.mkv", names); len(got) != 0 { // must not panic
+		t.Errorf("got %+v", got)
+	}
+}

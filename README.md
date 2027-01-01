@@ -16,6 +16,17 @@ The page opens at http://localhost:8484. It lists videos over 100 MB from Downlo
 
 Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with the same name next to it. Picture subtitles (PGS, VobSub) are not supported.
 
+## Google Drive
+
+    brew install rclone
+
+Then open the TV button at the top right, choose Connect next to Google Drive and sign in on Google's page. Homeflix asks for read-only access.
+
+- Movies over 100 MB in My Drive show up next to the ones on the Mac. For a movie that someone shared with you, add a shortcut to it in My Drive.
+- They play as they are or converted while you watch, like local files, so your internet has to keep up with the movie.
+- Subtitle files next to the movie are ready at once. Subtitles inside a movie are spread over the whole file, so the first time they are read in the background for a few minutes while the movie starts without them.
+- The sign-in is kept by rclone in `~/Library/Application Support/Homeflix/rclone.conf`, readable only by you. Disconnect deletes it; to withdraw the access at Google too, remove rclone at https://myaccount.google.com/connections.
+
 ## Smooth picture
 
 `cmd/castwatch` measures how smoothly the TV plays, without touching the movie: it asks the player for its clock several times a second and compares that with real time. On the Philips TV, the same movie gave:
@@ -53,6 +64,6 @@ After one failed load its player refuses every later one until it is closed, so 
 
 ## Privacy
 
-The page answers only on this computer. The TV fetches the movie from a second port under a random address, which serves only what is playing. Nothing is sent to the internet.
+The page answers only on this computer. The TV fetches the movie from a second port under a random address, which serves only what is playing. Nothing is sent to the internet, apart from reading Google Drive when it is connected.
 
 Settings are in `~/Library/Application Support/Homeflix`, with prepared movies in `prepared`. Pictures and subtitles are in `~/Library/Caches/Homeflix`.

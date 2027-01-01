@@ -41,6 +41,19 @@ type Movie struct {
 	FPS      float64    `json:"fps"`
 	Direct   bool       `json:"direct"` // the TV can play the file as it is
 	Subs     []Subtitle `json:"subs"`
+	Remote   bool       `json:"remote"` // not on this computer, so reading all of it is slow
+
+	// URL turns a remote path into an address ffmpeg can read.
+	URL func(path string) string `json:"-"`
+}
+
+// input is the ffmpeg arguments that open path, which is the movie or a file
+// next to it.
+func (m *Movie) input(path string) []string {
+	if m.Remote {
+		return []string{"-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5", "-i", m.URL(path)}
+	}
+	return []string{"-i", "file:" + path}
 }
 
 // Subtitle is a text track inside the movie, or a file next to it.
@@ -49,7 +62,21 @@ type Subtitle struct {
 	Language string `json:"language"`
 	Stream   int    `json:"stream"` // stream index in the movie, when Path is empty
 	Path     string `json:"path"`
+	Modified int64  `json:"modified"` // of the file at Path
 }
+
+// Extensions are the video and subtitle files worth listing, without dots.
+func Extensions() []string {
+	out := []string{"srt", "vtt", "ass"}
+	for e := range extensions {
+		out = append(out, e[1:])
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IsVideo reports whether name looks like a video file.
+func IsVideo(name string) bool { return extensions[strings.ToLower(filepath.Ext(name))] }
 
 // Find lists the video files under folders.
 func Find(folders []string) []string {
@@ -145,17 +172,38 @@ func Probe(ctx context.Context, path string) (*Movie, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	m := &Movie{Path: path, Size: st.Size(), Modified: st.ModTime().Unix()}
+	if err := m.probe(ctx); err != nil {
+		return nil, err
+	}
+	m.Subs = append(sidecars(path), m.Subs...)
+	return m, nil
+}
+
+// ProbeRemote is Probe for a movie that is not on this computer. names are the
+// subtitle files that may belong to it, with the times they were changed.
+func ProbeRemote(ctx context.Context, path string, size, modified int64, names map[string]int64, url func(string) string) (*Movie, error) {
+	m := &Movie{Path: path, Size: size, Modified: modified, Remote: true, URL: url}
+	if err := m.probe(ctx); err != nil {
+		return nil, err
+	}
+	m.SetSidecars(names)
+	return m, nil
+}
+
+func (m *Movie) probe(ctx context.Context) error {
+	path := m.Path
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", "file:"+path).Output()
+	out, err := exec.CommandContext(ctx, "ffprobe", append([]string{"-v", "error", "-show_streams", "-show_format", "-of", "json"}, m.input(path)...)...).Output()
 	if err != nil {
-		return nil, fmt.Errorf("ffprobe %s: %w", filepath.Base(path), err)
+		return fmt.Errorf("ffprobe %s: %w", filepath.Base(path), err)
 	}
 	var p probe
 	if err := json.Unmarshal(out, &p); err != nil {
-		return nil, err
+		return err
 	}
-	m := &Movie{ID: ID(path), Path: path, Size: st.Size(), Modified: st.ModTime().Unix(), Subs: []Subtitle{}}
+	m.ID, m.Subs = ID(path), []Subtitle{}
 	m.Title, m.Year = ParseName(path)
 	m.Duration, _ = strconv.ParseFloat(p.Format.Duration, 64)
 	video, audio, direct := false, false, strings.Contains(p.Format.Name, "mp4")
@@ -196,20 +244,23 @@ func Probe(ctx context.Context, path string) (*Movie, error) {
 		}
 	}
 	if !video {
-		return nil, fmt.Errorf("%s has no video", filepath.Base(path))
+		return fmt.Errorf("%s has no video", filepath.Base(path))
 	}
 	// Players differ in how they honour late-starting tracks; converting evens them out.
 	if d := vStart - aStart; audio && (d > 0.02 || d < -0.02) {
 		direct = false
 	}
 	m.Direct = direct
-	m.Subs = append(sidecars(path), m.Subs...)
-	return m, nil
+	return nil
 }
 
-// RefreshSidecars looks again for subtitle files next to the movie.
-func (m *Movie) RefreshSidecars() {
-	subs := sidecars(m.Path)
+// RefreshSidecars looks again for subtitle files next to a local movie.
+func (m *Movie) RefreshSidecars() { m.setSidecars(sidecars(m.Path)) }
+
+// SetSidecars picks a remote movie's subtitle files out of names.
+func (m *Movie) SetSidecars(names map[string]int64) { m.setSidecars(matchSidecars(m.Path, names)) }
+
+func (m *Movie) setSidecars(subs []Subtitle) {
 	for _, s := range m.Subs {
 		if s.Path == "" {
 			subs = append(subs, s)
@@ -219,21 +270,33 @@ func (m *Movie) RefreshSidecars() {
 }
 
 func sidecars(path string) []Subtitle {
-	out := []Subtitle{}
-	stem := strings.ToLower(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+	names := map[string]int64{}
 	entries, _ := os.ReadDir(filepath.Dir(path))
 	for _, e := range entries {
-		n := strings.ToLower(e.Name())
-		if x := filepath.Ext(n); (x == ".srt" || x == ".vtt" || x == ".ass") && strings.HasPrefix(n, stem) && strings.ContainsRune(".-_ ([", rune(n[len(stem)])) {
+		if i, err := e.Info(); err == nil {
+			names[filepath.Join(filepath.Dir(path), e.Name())] = i.ModTime().Unix()
+		}
+	}
+	return matchSidecars(path, names)
+}
+
+func matchSidecars(path string, names map[string]int64) []Subtitle {
+	out := []Subtitle{}
+	stem := strings.ToLower(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+	for p, changed := range names {
+		n := strings.ToLower(filepath.Base(p))
+		if x := filepath.Ext(n); (x == ".srt" || x == ".vtt" || x == ".ass") && filepath.Dir(p) == filepath.Dir(path) &&
+			len(n) > len(stem) && strings.HasPrefix(n, stem) && strings.ContainsRune(".-_ ([", rune(n[len(stem)])) {
 			label := strings.Trim(strings.TrimSuffix(n[len(stem):], x), " .-_")
 			if label == "" {
 				label = "Subtitle file"
 			} else {
 				label = languageName(label)
 			}
-			out = append(out, Subtitle{Label: label, Path: filepath.Join(filepath.Dir(path), e.Name())})
+			out = append(out, Subtitle{Label: label, Path: p, Modified: changed})
 		}
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
 }
 
@@ -291,7 +354,7 @@ func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 	case width > 1300:
 		rate = "8M"
 	}
-	return append(a, "-i", "file:"+m.Path, "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-map_chapters", "-1",
+	return append(append(a, m.input(m.Path)...), "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-map_chapters", "-1",
 		"-vf", vf, "-c:v", "hevc_videotoolbox", "-b:v", rate, "-tag:v", "hvc1", "-g", "48",
 		"-af", af, "-c:a", "aac", "-ac", "2", "-b:a", "224k", "-max_muxing_queue_size", "4096")
 }
@@ -330,7 +393,7 @@ func Prepare(ctx context.Context, m *Movie, dir string, width int, started func(
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("ffmpeg: %w: %s", err, clean(stderr.String()))
 	}
 	return os.Rename(part, out)
 }
@@ -344,6 +407,11 @@ func (m *Movie) OnFrame(t float64) float64 {
 	return math.Round(t*m.FPS) / m.FPS
 }
 
+var passwordRE = regexp.MustCompile(`//[^/@\s]+@`)
+
+// clean takes the password out of addresses in ffmpeg's messages.
+func clean(s string) string { return passwordRE.ReplaceAllString(strings.TrimSpace(s), "//") }
+
 func seconds(s float64) string { return strconv.FormatFloat(s, 'f', 3, 64) }
 
 // Convert writes the converted movie to w until it ends or ctx does.
@@ -353,7 +421,7 @@ func Convert(ctx context.Context, w io.Writer, m *Movie, start float64, syncMS, 
 	cmd.Stdout, cmd.Stderr = w, &stderr
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil && ctx.Err() == nil {
-		return fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("ffmpeg: %w: %s", err, clean(stderr.String()))
 	}
 	return nil
 }
@@ -361,29 +429,36 @@ func Convert(ctx context.Context, w io.Writer, m *Movie, start float64, syncMS, 
 // VTT returns a subtitle as WebVTT, keeping a copy in cacheDir because reading
 // one out of a big movie means reading the whole file.
 func VTT(ctx context.Context, m *Movie, s Subtitle, cacheDir string) ([]byte, error) {
-	name := vttName(m, s.Stream)
-	in, stream := "file:"+m.Path, fmt.Sprintf("0:%d", s.Stream)
+	path, stream := m.Path, fmt.Sprintf("0:%d", s.Stream)
 	if s.Path != "" {
-		st, err := os.Stat(s.Path)
-		if err != nil {
-			return nil, err
-		}
-		name = fmt.Sprintf("%s-%d.vtt", ID(s.Path), st.ModTime().Unix())
-		in, stream = "file:"+s.Path, "0:0"
+		path, stream = s.Path, "0:0"
 	}
-	cached := filepath.Join(cacheDir, name)
+	cached := filepath.Join(cacheDir, subName(m, s))
 	if b, err := os.ReadFile(cached); err == nil {
 		return b, nil
 	}
-	b, err := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-i", in, "-map", stream, "-f", "webvtt", "pipe:1").Output()
+	b, err := exec.CommandContext(ctx, "ffmpeg", append(append([]string{"-nostdin", "-v", "error"}, m.input(path)...), "-map", stream, "-f", "webvtt", "pipe:1")...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("could not read the subtitles: %w", err)
 	}
 	return b, writeFile(cached, b)
 }
 
-func vttName(m *Movie, stream int) string {
-	return fmt.Sprintf("%s-%d-%d.vtt", m.ID, m.Modified, stream)
+func subName(m *Movie, s Subtitle) string {
+	if s.Path == "" {
+		return fmt.Sprintf("%s-%d-%d.vtt", m.ID, m.Modified, s.Stream)
+	}
+	return fmt.Sprintf("%s-%d.vtt", ID(s.Path), s.Modified)
+}
+
+// QuickVTT reports whether a subtitle can be had without reading a whole movie
+// over the internet.
+func QuickVTT(m *Movie, s Subtitle, cacheDir string) bool {
+	if !m.Remote || s.Path != "" {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(cacheDir, subName(m, s)))
+	return err == nil
 }
 
 // WarmVTT reads all subtitles inside the movie in one pass over the file, so
@@ -394,13 +469,13 @@ func WarmVTT(ctx context.Context, m *Movie, cacheDir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	a := []string{"-n", "15", "ffmpeg", "-nostdin", "-v", "error", "-i", "file:" + m.Path}
+	a := append([]string{"-n", "15", "ffmpeg", "-nostdin", "-v", "error"}, m.input(m.Path)...)
 	names := []string{}
 	for _, s := range m.Subs {
 		if s.Path != "" {
 			continue
 		}
-		name := vttName(m, s.Stream)
+		name := subName(m, s)
 		if _, err := os.Stat(filepath.Join(cacheDir, name)); err == nil {
 			continue
 		}
@@ -411,7 +486,7 @@ func WarmVTT(ctx context.Context, m *Movie, cacheDir string) error {
 		return nil
 	}
 	if b, err := exec.CommandContext(ctx, "nice", a...).CombinedOutput(); err != nil {
-		return fmt.Errorf("could not read the subtitles of %s: %w: %s", m.Title, err, b)
+		return fmt.Errorf("could not read the subtitles of %s: %w: %s", m.Title, err, clean(string(b)))
 	}
 	for _, n := range names {
 		if err := os.Rename(filepath.Join(tmp, n), filepath.Join(cacheDir, n)); err != nil {
@@ -455,18 +530,23 @@ func stamp(t float64) string {
 	return fmt.Sprintf("%02d:%02d:%02d.%03d", ms/3600000, ms/60000%60, ms/1000%60, ms%1000)
 }
 
+// ArtPath is where Art keeps its picture.
+func ArtPath(m *Movie, cacheDir string) string {
+	return filepath.Join(cacheDir, fmt.Sprintf("%s-%d.jpg", m.ID, m.Modified))
+}
+
 // Art saves a still from the movie as a JPEG and returns its path.
 func Art(ctx context.Context, m *Movie, cacheDir string) (string, error) {
-	out := filepath.Join(cacheDir, fmt.Sprintf("%s-%d.jpg", m.ID, m.Modified))
+	out := ArtPath(m, cacheDir)
 	if _, err := os.Stat(out); err == nil {
 		return out, nil
 	}
 	tmp := out + ".tmp.jpg"
 	vf := "thumbnail=n=72,scale=1920:-2"
-	b, err := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-y", "-hwaccel", "videotoolbox", "-ss", seconds(m.Duration*0.27),
-		"-i", "file:"+m.Path, "-map", "0:V:0", "-vf", vf, "-frames:v", "1", "-q:v", "3", tmp).CombinedOutput()
+	a := append([]string{"-nostdin", "-v", "error", "-y", "-hwaccel", "videotoolbox", "-ss", seconds(m.Duration * 0.27)}, m.input(m.Path)...)
+	b, err := exec.CommandContext(ctx, "ffmpeg", append(a, "-map", "0:V:0", "-vf", vf, "-frames:v", "1", "-q:v", "3", tmp)...).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("could not make a picture: %w: %s", err, b)
+		return "", fmt.Errorf("could not make a picture: %w: %s", err, clean(string(b)))
 	}
 	return out, os.Rename(tmp, out)
 }

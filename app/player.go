@@ -25,7 +25,7 @@ import (
 type session struct {
 	movie *media.Movie
 	token string
-	file  string  // the file to send as it is, or "" to convert
+	file  string  // the file or address to send as it is, or "" to convert
 	base  float64 // where the stream starts in the movie
 	sub   int     // subtitle index, -1 for none
 	sync  int     // milliseconds the sound is moved
@@ -47,6 +47,7 @@ type player struct {
 	sess   *session
 	busy   string
 	err    string
+	note   string
 	server net.Listener
 }
 
@@ -56,6 +57,7 @@ type PlayerState struct {
 	State    string  `json:"state"`
 	Busy     string  `json:"busy"`
 	Error    string  `json:"error"`
+	Note     string  `json:"note"`
 	Time     float64 `json:"time"`
 	Duration float64 `json:"duration"`
 	Volume   float64 `json:"volume"`
@@ -70,7 +72,7 @@ type PlayerState struct {
 func (p *player) state() PlayerState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := PlayerState{State: "IDLE", Busy: p.busy, Error: p.err, Sub: -1, Rate: 1}
+	s := PlayerState{State: "IDLE", Busy: p.busy, Error: p.err, Note: p.note, Sub: -1, Rate: 1}
 	if p.client != nil {
 		c := p.client.Status()
 		s.Online, s.Volume, s.TVApp = true, c.Volume, c.App
@@ -177,6 +179,20 @@ func (p *player) load(ctx context.Context, x *session) error {
 			x.file = x.movie.Path
 		}
 	}
+	if x.sub >= 0 || x.file == "" || x.file == x.movie.Path { // not a prepared copy alone
+		if err := p.app.reach(ctx, x.movie); err != nil {
+			return err
+		}
+	}
+	note := ""
+	if x.sub >= 0 && !media.QuickVTT(x.movie, x.movie.Subs[x.sub], p.app.cacheDir()) {
+		x.sub = -1
+		note = "Getting the subtitles from Google Drive. This takes a few minutes; the movie starts without them."
+		p.app.fetchSubs(x.movie)
+	}
+	p.mu.Lock()
+	p.note = note
+	p.mu.Unlock()
 	if x.file != "" {
 		x.base, start = 0, x.pos
 	}
@@ -441,6 +457,10 @@ func (p *player) serveTV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp4")
+	if x.file != "" && x.movie.Remote && x.file == x.movie.Path {
+		passOn(w, r, x.movie.URL(x.file))
+		return
+	}
 	if x.file != "" {
 		f, err := os.Open(x.file)
 		if err != nil {

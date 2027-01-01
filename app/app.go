@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"homeflix/cast"
+	"homeflix/gdrive"
 	"homeflix/media"
 )
 
@@ -41,14 +42,19 @@ type App struct {
 	dir, cache string
 	live       atomic.Int32 // conversions running for the TV
 	player     *player
+	drive      *gdrive.Drive
 	rescan     chan struct{}
 
 	mu       sync.Mutex
 	set      settings
-	movies   []*media.Movie
-	scanning bool
-	prep     prep
-	queue    []string
+	movies   []*media.Movie // on this computer
+	remote   []*media.Movie // in Google Drive
+	fetching map[string]bool
+
+	driveFails map[string]int // only for the scan
+	scanning   bool
+	prep       prep
+	queue      []string
 }
 
 type prep struct {
@@ -65,7 +71,7 @@ func New() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{dir: filepath.Join(home, "Library/Application Support/Homeflix"), cache: filepath.Join(home, "Library/Caches/Homeflix"), rescan: make(chan struct{}, 1)}
+	a := &App{dir: filepath.Join(home, "Library/Application Support/Homeflix"), cache: filepath.Join(home, "Library/Caches/Homeflix"), rescan: make(chan struct{}, 1), fetching: map[string]bool{}, driveFails: map[string]int{}}
 	for _, d := range []string{a.dir, a.cache, a.preparedDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
@@ -86,12 +92,17 @@ func New() (*App, error) {
 		a.set.Watched = map[string]int64{}
 	}
 	a.player = &player{app: a}
+	a.drive = gdrive.New(filepath.Join(a.dir, "rclone.conf"))
+	a.loadDriveList()
 	go a.scanLoop()
 	go a.player.watch()
 	go a.prepareLoop()
 	go a.findTV()
 	return a, nil
 }
+
+// Close stops what would outlive the app.
+func (a *App) Close() { a.drive.Close() }
 
 func (a *App) settingsPath() string { return filepath.Join(a.dir, "settings.json") }
 func (a *App) cacheDir() string     { return a.cache }
@@ -147,8 +158,23 @@ func (a *App) findTV() {
 func (a *App) scanLoop() {
 	t := time.NewTicker(5 * time.Minute)
 	tried := map[string]bool{}
+	var drive time.Time
 	for {
 		a.scan()
+		if time.Since(drive) > driveEvery {
+			drive = time.Now()
+			err := a.scanDrive(context.Background())
+			if a.drive.Connected() {
+				a.drive.Report(err)
+			}
+			if err != nil {
+				log.Print(err)
+				drive = time.Time{}
+			}
+		}
+		a.mu.Lock()
+		a.scanning = false
+		a.mu.Unlock()
 		a.mu.Lock()
 		movies := a.movies
 		a.mu.Unlock()
@@ -165,6 +191,7 @@ func (a *App) scanLoop() {
 		select {
 		case <-t.C:
 		case <-a.rescan:
+			drive = time.Time{}
 		}
 	}
 }
@@ -198,14 +225,19 @@ func (a *App) scan() {
 		list = append(list, m)
 	}
 	a.mu.Lock()
-	a.movies, a.scanning = list, false
+	a.movies = list
 	a.mu.Unlock()
+}
+
+// all lists every movie. a.mu must be held.
+func (a *App) all() []*media.Movie {
+	return append(append([]*media.Movie{}, a.movies...), a.remote...)
 }
 
 func (a *App) movie(id string) *media.Movie {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, m := range a.movies {
+	for _, m := range a.all() {
 		if m.ID == id {
 			return m
 		}
@@ -236,13 +268,16 @@ func (a *App) prepareLoop() {
 			continue
 		}
 		finished := make(chan struct{})
-		err := media.Prepare(ctx, m, a.preparedDir(), width, func(proc *os.Process) {
-			go a.holdWhileLive(proc, finished)
-		}, func(sec float64) {
-			a.mu.Lock()
-			a.prep.Done = sec / max(m.Duration, 1)
-			a.mu.Unlock()
-		})
+		err := a.reach(ctx, m)
+		if err == nil {
+			err = media.Prepare(ctx, m, a.preparedDir(), width, func(proc *os.Process) {
+				go a.holdWhileLive(proc, finished)
+			}, func(sec float64) {
+				a.mu.Lock()
+				a.prep.Done = sec / max(m.Duration, 1)
+				a.mu.Unlock()
+			})
+		}
 		close(finished)
 		a.mu.Lock()
 		if err == nil && ctx.Err() != nil { // cancelled just as it finished
@@ -364,7 +399,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/library", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		cards := []card{}
-		for _, m := range a.movies {
+		for _, m := range a.all() {
 			c := card{Movie: m, Folder: filepath.Base(filepath.Dir(m.Path)), Progress: a.set.Progress[m.ID], Watched: a.set.Watched[m.ID], Prepared: exists(media.PreparedPath(m, a.preparedDir(), a.set.width()))}
 			for _, q := range a.queue {
 				c.Queued = c.Queued || q == m.ID
@@ -373,6 +408,7 @@ func (a *App) Handler() http.Handler {
 		}
 		out := map[string]any{"movies": cards, "scanning": a.scanning, "folders": a.set.Folders}
 		a.mu.Unlock()
+		out["drive"] = a.drive.State()
 		reply(w, out, nil)
 	})
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
@@ -389,11 +425,24 @@ func (a *App) Handler() http.Handler {
 	return local(mux)
 }
 
+// reach makes sure that a movie's file can be read.
+func (a *App) reach(ctx context.Context, m *media.Movie) error {
+	if m.Remote {
+		return a.drive.Start(ctx)
+	}
+	return nil
+}
+
 var artGate = make(chan struct{}, 2)
 
 func (a *App) art(ctx context.Context, m *media.Movie) (string, error) {
 	artGate <- struct{}{}
 	defer func() { <-artGate }()
+	if !exists(media.ArtPath(m, a.cache)) {
+		if err := a.reach(ctx, m); err != nil {
+			return "", err
+		}
+	}
 	return media.Art(ctx, m, a.cache)
 }
 
@@ -473,6 +522,10 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		err = a.prepare(in.ID)
 	case "unprepare":
 		err = a.unprepare(in.ID)
+	case "driveconnect":
+		err = a.drive.SignIn(a.kick)
+	case "drivedisconnect":
+		err = a.signOut()
 	case "rescan":
 		a.kick()
 	case "addfolder":
