@@ -16,6 +16,15 @@ The page opens at http://localhost:8484. It lists videos over 100 MB from Downlo
 
 Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with the same name next to it. Picture subtitles (PGS, VobSub) are not supported.
 
+## Shows
+
+Episodes are grouped into one tile per show, with seasons, stills and what was watched. At the end of an episode the next one starts by itself, which can be switched off in the show's window. These names are understood, on the Mac and in Drive:
+
+- `Show.S01E02.Title.1080p.mkv`, `Show S01E01-E02.mkv` for two episodes in one file, `Show 1x02.mkv`
+- `Show/Season 1/02 - Title.mkv`, `Show/Specials/01 - Title.mkv`
+
+Episodes show up from 15 MB, as cartoons are often small.
+
 ## Google Drive
 
     brew install rclone

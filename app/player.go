@@ -36,6 +36,21 @@ type session struct {
 	good  int // seconds played since the last start
 }
 
+// turnTo makes x a session for another episode, with the same kind of subtitles.
+func (x *session) turnTo(m *media.Movie) {
+	label := ""
+	if x.sub >= 0 {
+		label = x.movie.Subs[x.sub].Label
+	}
+	x.movie, x.pos, x.sub, x.tries = m, 0, -1, 0
+	for i, s := range m.Subs {
+		if label != "" && s.Label == label {
+			x.sub = i
+			break
+		}
+	}
+}
+
 // player keeps one movie going on one TV.
 type player struct {
 	app *App
@@ -290,10 +305,11 @@ func (p *player) save() {
 	}
 	id, pos, total := x.movie.ID, x.pos, x.movie.Duration
 	p.mu.Unlock()
-	if pos > total*0.96 {
+	seen := pos > total*0.96
+	if seen {
 		pos = 0
 	}
-	p.app.setProgress(id, pos)
+	p.app.setProgress(id, pos, seen)
 }
 
 // watch follows the TV: it keeps the position, restarts a broken stream and
@@ -364,10 +380,17 @@ func (p *player) follow(c *cast.Client, x *session, refresh bool) {
 	// The remote's stop button gives CANCELLED, or no reason when it closes the player.
 	broken := lost || s.IdleReason == "ERROR" || s.IdleReason == "FINISHED" && pos < x.movie.Duration-30
 	if !broken || tries >= 3 {
-		p.save()
+		if p.save(); !broken && s.IdleReason == "FINISHED" {
+			p.app.setProgress(x.movie.ID, 0, true)
+		}
 		p.mu.Lock()
 		p.sess = nil
 		p.mu.Unlock()
+		if n := p.app.next(x.movie); n != nil && !broken && s.IdleReason == "FINISHED" && p.app.goesOn() {
+			next := *x
+			next.turnTo(n)
+			p.locked("Starting the next episode", func(ctx context.Context) error { return p.load(ctx, &next) })
+		}
 		return
 	}
 	log.Printf("the stream broke at %.0fs (%s), starting it again", pos, s.IdleReason)

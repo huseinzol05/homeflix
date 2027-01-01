@@ -47,6 +47,15 @@ section h2{font-size:21px;padding:0 var(--gut);margin-bottom:10px}
 .bar{display:block;height:4px;background:#5b5b5b}.bar i{display:block;height:100%;background:var(--red)}
 .empty{padding:40vh var(--gut) 0;max-width:640px}.empty h1{font-size:36px;line-height:1.1;margin-bottom:10px}.empty .btn{margin-top:20px}
 
+.eps{margin-top:22px}.eps .head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.eps .pick{width:auto;min-width:170px;margin:0;font-weight:700}
+.ep{display:grid;grid-template-columns:28px 148px 1fr;gap:16px;align-items:center;width:100%;padding:14px 10px;text-align:left;border-bottom:1px solid var(--line);border-radius:4px}
+.ep:hover,.ep.on{background:#2c2c2c}.ep>b{font-size:20px;color:var(--dim);text-align:center}
+.ep .still{display:block;position:relative;aspect-ratio:16/9;background:#333;border-radius:4px;overflow:hidden}.ep img{display:block;width:100%;height:100%;object-fit:cover}
+.ep .still .bar{position:absolute;inset:auto 0 0}.ep strong{display:block}.ep small{color:var(--dim);font-size:14px}
+.switch{display:inline-flex;align-items:center;gap:10px;color:var(--dim)}.switch i{width:40px;height:22px;border-radius:11px;background:#555;position:relative;transition:background .15s}.switch i::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.switch[aria-checked=true] i{background:var(--red)}.switch[aria-checked=true] i::after{left:21px}
+@media(max-width:620px){.ep{grid-template-columns:104px 1fr}.ep>b{display:none}}
 dialog{width:min(820px,calc(100vw - 24px));max-height:calc(100vh - 48px);padding:0;border:0;border-radius:8px;background:var(--panel);color:var(--ink);overflow:auto}
 dialog::backdrop{background:#000b}
 .cover{height:min(44vw,360px);background:#2b2b2b center/cover;position:relative;display:flex;align-items:flex-end;padding:22px}
@@ -121,6 +130,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
     <div class="meta" id="dmeta"></div>
     <div class="row-btn"><button class="btn main" id="dplay"><svg><use href="#i-play"/></svg><span id="dplaytext"></span></button><button class="btn" id="drestart">Play from the start</button></div>
     <div><label class="f">Subtitles</label><select id="dsub" aria-label="Subtitles"></select></div>
+    <div class="eps" id="eps" hidden><div class="head"><select id="season" aria-label="Season"></select><button class="switch" id="goon" role="switch"><i></i>Play the next episode by itself</button></div><div id="eplist"></div></div>
     <div class="box"><p><strong id="preph"></strong><span id="prepp"></span></p><button class="btn" id="prepb"></button></div>
     <p class="path" id="dpath"></p>
   </div>
@@ -142,6 +152,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
     <button id="back" aria-label="Back 10 seconds">−10 s</button>
     <button id="toggle" aria-label="Pause"><svg><use id="toggleicon" href="#i-pause"/></svg></button>
     <button id="fwd" aria-label="Forward 30 seconds">+30 s</button>
+    <button id="next" hidden>Next episode</button>
     <button id="stop" aria-label="Stop"><svg><use href="#i-stop"/></svg></button>
     <div class="who"><span id="nowtitle"></span><small id="nowstate"></small></div>
     <select id="sub" aria-label="Subtitles"></select>
@@ -160,7 +171,7 @@ let lib={movies:[],folders:[],scanning:true},st=null,open=null,drag=false,volDra
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const clock=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s/60)%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s%60).padStart(2,'0')};
 const length=s=>{const m=Math.round(s/60);return m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'};
-const quality=m=>m.width>2000?'4K':m.width>1300?'HD':'SD';
+const quality=m=>m.width>2000?'4K':m.width>1200?'HD':'SD';
 const find=id=>lib.movies.find(m=>m.id===id);
 const art=m=>`url("/art/${m.id}?v=${m.modified}")`;
 
@@ -179,37 +190,84 @@ function play(m,start,sub){
   toast('Starting '+m.title+' on the TV');post('play',{id:m.id,start,sub});
 }
 const meta=m=>`${m.year?`<span>${m.year}</span>`:''}<span>${length(m.duration)}</span><span class="tag">${quality(m)}</span>${m.hdr?'<span class="tag">HDR</span>':''}${m.subs.length?`<span>${m.subs.length} subtitle${m.subs.length>1?'s':''}</span>`:''}`;
-const tile=m=>`<button class="tile" data-id="${m.id}"><span class="pic" data-art="${m.id}"><span class="tag">${m.remote?'Drive · ':''}${quality(m)}</span><b>${esc(m.title)}</b></span>${m.progress>0?`<span class="bar"><i style="width:${100*m.progress/m.duration}%"></i></span>`:''}</button>`;
+// A show stands for its episodes: it has their list, and the one to play now.
+let items=[],shows=new Map();
+function gather(){
+  shows=new Map();items=[];
+  for(const m of lib.movies){
+    if(!m.episode){items.push(m);continue}
+    let s=shows.get(m.showKey);if(!s)shows.set(m.showKey,s={show:m.showKey,title:m.episode.show,eps:[]}),items.push(s);
+    s.eps.push(m);
+  }
+  for(const s of shows.values()){
+    const order=e=>(e.episode.season||1000)*1000+e.episode.number;s.eps.sort((a,b)=>order(a)-order(b));
+    const last=s.eps.filter(e=>e.watched).sort((a,b)=>b.watched-a.watched)[0];
+    const over=last&&last.seen&&last.progress<=30;
+    s.now=!last?s.eps[0]:over?find(last.next)||s.eps[0]:last;s.going=!!last&&!(over&&!last.next);
+    s.watched=last?last.watched:0;s.modified=Math.max(...s.eps.map(e=>e.modified));s.remote=s.eps.some(e=>e.remote);
+  }
+}
+const code=m=>m.episode.season?`S${m.episode.season}:E${m.episode.number}`:`Special ${m.episode.number}`;
+const count=s=>s.eps.length+' episode'+(s.eps.length>1?'s':'');
+const playText=x=>x.show?`${x.now.progress>30?'Resume':'Play'} ${code(x.now)}`:x.progress>30?'Resume':'Play';
+const showTile=s=>`<button class="tile" data-show="${esc(s.show)}"><span class="pic" data-art="${s.eps[0].id}"><span class="tag">${s.remote?'Drive · ':''}${count(s)}</span><b>${esc(s.title)}</b></span>${s.going&&s.now.progress>0?`<span class="bar"><i style="width:${100*s.now.progress/s.now.duration}%"></i></span>`:''}</button>`;
+const showMeta=s=>{const n=new Set(s.eps.map(e=>e.episode.season)).size;return `<span>${n} season${n>1?'s':''}</span><span>${count(s)}</span><span class="tag">${quality(s.now)}</span>`};
+const tile=m=>m.show?showTile(m):`<button class="tile" data-id="${m.id}"><span class="pic" data-art="${m.id}"><span class="tag">${m.remote?'Drive · ':''}${quality(m)}</span><b>${esc(m.title)}</b></span>${m.progress>0?`<span class="bar"><i style="width:${100*m.progress/m.duration}%"></i></span>`:''}</button>`;
 const row=(name,list)=>list.length?`<section><h2>${esc(name)}</h2><div class="strip">${list.map(tile).join('')}</div></section>`:'';
 
 function draw(){
-  const q=$('search').value.trim().toLowerCase(),all=lib.movies;
-  const byNew=[...all].sort((a,b)=>b.modified-a.modified),going=all.filter(m=>m.progress>30).sort((a,b)=>b.watched-a.watched);
+  gather();
+  const q=$('search').value.trim().toLowerCase(),byName=l=>[...l].sort((a,b)=>a.title.localeCompare(b.title));
+  const byNew=[...items].sort((a,b)=>b.modified-a.modified),going=items.filter(x=>x.show?x.going:x.progress>30).sort((a,b)=>b.watched-a.watched);
   const star=going[0]||byNew[0];
-  $('empty').hidden=all.length>0;$('hero').hidden=!star||!!q;
+  $('empty').hidden=items.length>0;$('hero').hidden=!star||!!q;
   $('emptyh').textContent=lib.scanning?'Looking for movies':'No movies found yet';
-  $('emptyp').textContent=lib.scanning?'This takes a moment.':'Homeflix shows videos over 100 MB from your movie folders.';
+  $('emptyp').textContent=lib.scanning?'This takes a moment.':'Homeflix shows movies over 100 MB and episodes from your movie folders.';
   $('rows').style.marginTop=q?'96px':'';
   if(star&&!q){
-    $('hero').style.backgroundImage=art(star);$('htitle').textContent=star.title;$('hmeta').innerHTML=meta(star);
-    $('hplaytext').textContent=star.progress>30?'Resume on TV':'Play on TV';$('hplay').onclick=()=>play(star,star.progress);$('hinfo').onclick=()=>show(star.id);
+    const m=star.show?star.now:star;
+    $('hero').style.backgroundImage=art(m);$('htitle').textContent=star.title;$('hmeta').innerHTML=star.show?showMeta(star):meta(star);
+    $('hplaytext').textContent=playText(star)+' on TV';$('hplay').onclick=()=>play(m,m.progress>30?m.progress:0);$('hinfo').onclick=()=>star.show?showShow(star.show):show(star.id);
   }
   let h='';
-  if(q){const hit=all.filter(m=>m.title.toLowerCase().includes(q));h=row(hit.length?'Results':'',hit)||`<section><h2>No movie called “${esc(q)}”</h2></section>`}
-  else{
-    h=row('Continue watching',going)+row('Recently added',byNew.slice(0,20));
-    h+=row('From Google Drive',all.filter(m=>m.remote).sort((a,b)=>a.title.localeCompare(b.title)));
-    if(all.length>6)h+=row('All movies',[...all].sort((a,b)=>a.title.localeCompare(b.title)));
+  if(q){
+    const hit=items.filter(x=>x.title.toLowerCase().includes(q)),eps=lib.movies.filter(m=>m.episode?.title.toLowerCase().includes(q));
+    h=row('Results',hit)+row('Episodes',eps.slice(0,40))||`<section><h2>Nothing called “${esc(q)}”</h2></section>`;
+  }else{
+    const tv=items.filter(x=>x.show),films=items.filter(x=>!x.show);
+    h=row('Continue watching',going)+row('Recently added',byNew.slice(0,20))+row('TV shows',byName(tv));
+    if(tv.length||films.length>6)h+=row('Movies',byName(films));
+    h+=row('From Google Drive',byName(items.filter(x=>x.remote)));
   }
   $('rows').innerHTML=h;
   for(const e of $('rows').querySelectorAll('[data-art]'))e.style.backgroundImage=art(find(e.dataset.art));
 }
-$('rows').onclick=e=>{const t=e.target.closest('[data-id]');if(t)show(t.dataset.id)};
+$('rows').onclick=e=>{const t=e.target.closest('.tile');if(t)t.dataset.show?showShow(t.dataset.show):show(t.dataset.id)};
 $('search').oninput=draw;
 addEventListener('scroll',()=>$('head').classList.toggle('solid',scrollY>60));
 
+let openShow=null;
+function showShow(key,season){
+  const s=shows.get(key);if(!s)return;
+  show(s.now.id);openShow=key;
+  $('dtitle').textContent=s.title;$('dmeta').innerHTML=showMeta(s);$('dplaytext').textContent=playText(s)+(s.now.progress>30?' at '+clock(s.now.progress):' on TV');
+  $('eps').hidden=false;$('dpath').textContent='';
+  const all=[...new Set(s.eps.map(e=>e.episode.season))];
+  $('season').innerHTML=all.map(n=>`<option value="${n}">${n?'Season '+n:'Specials'}</option>`).join('');
+  $('season').value=season??s.now.episode.season;drawEpisodes();
+}
+const inSeason=()=>shows.get(openShow)?.eps.filter(e=>e.episode.season===+$('season').value)||[];
+function drawEpisodes(){
+  const now=shows.get(openShow)?.now;
+  $('eplist').innerHTML=inSeason().map(m=>{const e=m.episode,left=m.progress>30,state=m.seen&&!left?'Watched':left?'Stopped at '+clock(m.progress):'';
+    return `<button class="ep${m===now?' on':''}" data-id="${m.id}"><b>${e.number}</b><span class="still"><img loading="lazy" alt="" src="/art/${m.id}?v=${m.modified}">${left||m.seen?`<span class="bar"><i style="width:${left?100*m.progress/m.duration:100}%"></i></span>`:''}</span><span><strong>${esc(e.title||'Episode '+e.number)}${e.last?` (${e.number}–${e.last})`:''}</strong><small>${[length(m.duration),state,m.prepared?'Prepared':m.queued?'Waiting to be prepared':''].filter(Boolean).join(' · ')}</small></span></button>`}).join('');
+  drawPrep();
+}
+$('season').onchange=drawEpisodes;
+$('eplist').onclick=e=>{const b=e.target.closest('.ep'),m=b&&find(b.dataset.id);if(!m)return;const i=+$('dsub').value,l=i<0?'':find(open).subs[i].label;localStorage.setItem('sub',l);play(m,m.progress>30?m.progress:0)};
+$('goon').onclick=()=>post('goon',{value:st.goOn?0:1});
 function show(id){
-  const m=find(id);if(!m)return;open=id;
+  const m=find(id);if(!m)return;open=id;openShow=null;$('eps').hidden=true;
   $('dcover').style.backgroundImage=art(m);$('dtitle').textContent=m.title;$('dmeta').innerHTML=meta(m);$('dpath').textContent=m.path;
   const going=m.progress>30;
   $('dplaytext').textContent=going?'Resume at '+clock(m.progress):'Play on TV';$('drestart').hidden=!going;
@@ -221,6 +279,7 @@ const chosen=()=>{const m=find(open),i=+$('dsub').value;localStorage.setItem('su
 $('dplay').onclick=()=>{const m=find(open);play(m,m.progress>30?m.progress:0,chosen())};
 $('drestart').onclick=()=>play(find(open),0,chosen());
 function drawPrep(){
+  if(openShow)return drawPrepSeason();
   const m=find(open);if(!m)return;const p=st?.prep||{},b=$('prepb');b.hidden=false;
   if(m.direct)return $('preph').textContent='Ready for the TV',$('prepp').textContent='The TV plays this file as it is, and its remote can move to any point.',b.hidden=true;
   if(m.prepared){$('preph').textContent='Prepared for the TV';$('prepp').textContent='The TV remote can move to any point.';b.textContent='Delete the copy';b.onclick=()=>post('unprepare',{id:m.id}).then(load);return}
@@ -229,6 +288,15 @@ function drawPrep(){
   $('preph').textContent='Want to use the TV remote to skip?';
   $('prepp').textContent=`It plays right away, converted as you watch, and you skip from this page. Prepare it first and the TV remote can skip too. The copy takes about ${Math.max(1,Math.round(m.duration*(m.width>2000&&st?.full4K?12.2:m.width>1300?8.2:4.2)/8000))} GB.`;
   b.textContent='Prepare for TV';b.onclick=()=>post('prepare',{id:m.id}).then(load);
+}
+function drawPrepSeason(){
+  const l=inSeason(),b=$('prepb'),p=st?.prep||{},todo=l.filter(m=>!m.direct&&!m.prepared),busy=todo.filter(m=>m.queued||p.id===m.id);
+  $('goon').setAttribute('aria-checked',!!st?.goOn);b.hidden=!todo.length;
+  if(!todo.length){$('preph').textContent='This season is ready for the TV';$('prepp').textContent='The TV remote can move to any point.';return}
+  if(busy.length){$('preph').textContent=`Preparing this season, ${busy.length} to go`;$('prepp').textContent=p.waiting?'On hold while the TV is playing.':'You can close this window.';b.textContent='Cancel';b.onclick=async()=>{for(const m of busy)await post('unprepare',{id:m.id});load()};return}
+  const gb=todo.reduce((n,m)=>n+m.duration*(m.width>2000&&st?.full4K?12.2:m.width>1300?8.2:4.2)/8000,0);
+  $('preph').textContent='Want to use the TV remote to skip?';$('prepp').textContent=`Episodes play right away. Prepare the season first and the TV remote can skip too. The copies take about ${Math.max(1,Math.round(gb))} GB.`;
+  b.textContent='Prepare this season';b.onclick=async()=>{for(const m of todo)if(!await post('prepare',{id:m.id}))break;load()};
 }
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
 for(const d of document.querySelectorAll('dialog'))d.onclick=e=>{if(e.target===d)d.close()};
@@ -258,7 +326,7 @@ $('sync').innerHTML=[-500,-300,-200,-150,-100,-50,0,50,100,150,200,300,500].map(
 $('seek').oninput=()=>{drag=true;$('t0').textContent=clock($('seek').value)};
 $('seek').onchange=()=>{post('seek',{value:+$('seek').value}).then(()=>drag=false)};
 $('back').onclick=()=>post('seek',{value:st.player.time-10});$('fwd').onclick=()=>post('seek',{value:st.player.time+30});
-$('toggle').onclick=()=>post(st.player.state==='PAUSED'?'resume':'pause');$('stop').onclick=()=>post('stop').then(load);
+$('next').onclick=()=>post('next').then(load);$('toggle').onclick=()=>post(st.player.state==='PAUSED'?'resume':'pause');$('stop').onclick=()=>post('stop').then(load);
 $('vol').oninput=()=>volDrag=true;$('vol').onchange=()=>post('volume',{value:$('vol').value/100}).then(()=>volDrag=false);
 $('rate').onchange=()=>post('rate',{value:+$('rate').value});$('quality').onchange=()=>post('quality',{value:+$('quality').value}).then(load);$('sync').onchange=()=>post('sync',{value:+$('sync').value});
 $('sub').onchange=()=>{const i=+$('sub').value,m=find(st.player.movie);localStorage.setItem('sub',i<0?'':m.subs[i].label);post('subtitle',{sub:i})};
@@ -313,6 +381,7 @@ function drawNow(){
   for(const c of $('now').querySelectorAll('.ctl>button:not(.pick),select,input'))if(c.disabled!==(!!p.busy||!m))c.disabled=!!p.busy||!m;
   $('nowstate').textContent=p.busy||({PLAYING:'Playing on ',PAUSED:'Paused on ',BUFFERING:'Loading on '}[p.state]||'')+(st.tv.name||'');
   if(!m){$('nowtitle').textContent='';return}
+  $('next').hidden=!m.next;
   $('nowtitle').textContent=m.title;$('t1').textContent=clock(p.duration);$('seek').max=Math.floor(p.duration);
   if(!drag){$('seek').value=p.time;$('t0').textContent=clock(p.time)}
   if(!volDrag)$('vol').value=p.volume*100;
@@ -321,7 +390,7 @@ function drawNow(){
   for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync],['quality',st.full4K?3840:1920]])if($(id).value!==String(v))$(id).value=v;
 }
 async function tick(){try{st=await get('/api/state');drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}
-async function load(){try{const l=await get('/api/library'),k=JSON.stringify(l);if(k!==lastLib){lastLib=k;lib=l;draw();if($('setup').open)drawDrive()}}catch{}}
+async function load(){try{const l=await get('/api/library'),k=JSON.stringify(l);if(k!==lastLib){lastLib=k;lib=l;draw();if($('detail').open&&openShow){if(shows.get(openShow)?.now.id!==open)showShow(openShow,+$('season').value);else drawEpisodes()}if($('setup').open)drawDrive()}}catch{}}
 addEventListener('keydown',e=>{if(e.code==='Space'&&st?.player.movie&&!st.player.busy&&!/INPUT|SELECT|BUTTON/.test(e.target.tagName)){e.preventDefault();$('toggle').click()}});
 load();tick();setInterval(tick,1000);setInterval(load,5000);
 }

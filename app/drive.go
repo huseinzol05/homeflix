@@ -34,6 +34,7 @@ func (a *App) loadDriveList() {
 	}
 	for _, m := range list {
 		m.URL = a.drive.URL
+		m.SetName() // an older version may have read it differently
 	}
 	a.remote = list
 }
@@ -59,7 +60,7 @@ func (a *App) scanDrive(ctx context.Context) error {
 		switch {
 		case !media.IsVideo(f.Path):
 			names[f.Path] = f.Modified.Unix()
-		case f.Size >= media.MinSize:
+		case media.Wanted(f.Path, f.Size):
 			videos = append(videos, f)
 		}
 	}

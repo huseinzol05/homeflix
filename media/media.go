@@ -34,6 +34,7 @@ type Movie struct {
 	Modified int64      `json:"modified"`
 	Title    string     `json:"title"`
 	Year     int        `json:"year"`
+	Episode  *Episode   `json:"episode"`
 	Duration float64    `json:"duration"`
 	Width    int        `json:"width"`
 	Height   int        `json:"height"`
@@ -98,7 +99,7 @@ func Find(folders []string) []string {
 			if strings.HasPrefix(name, ".") || !extensions[strings.ToLower(filepath.Ext(name))] || seen[p] {
 				return nil
 			}
-			if i, err := d.Info(); err == nil && i.Mode().IsRegular() && i.Size() >= MinSize {
+			if i, err := d.Info(); err == nil && i.Mode().IsRegular() && Wanted(p, i.Size()) {
 				seen[p] = true
 				out = append(out, p)
 			}
@@ -117,14 +118,14 @@ func ID(path string) string {
 
 var (
 	yearRE  = regexp.MustCompile(`^(19|20)\d\d$`)
-	junkRE  = regexp.MustCompile(`(?i)^(2160p|1080p|720p|480p|4k|uhd|web|webrip|web-dl|bluray|brrip|bdrip|dvdrip|hdrip|hdtv|x264|x265|h264|h265|hevc|10bit|aac.*|remastered|repack|extended|proper)$`)
+	junkRE  = regexp.MustCompile(`(?i)^(2160p|1080p|720p|480p|4k|uhd|web|webrip|web-dl|bluray|brrip|bdrip|dvdrip|hdrip|hdtv|amzn|dsnp|nf|ddp.*|dd5|eac3|ac3|dts|hdr|hdr10|internal|dubbed|dual|multi|x264|x265|h264|h265|hevc|10bit|aac.*|remastered|repack|extended|proper)$`)
 	splitRE = regexp.MustCompile(`[\s._()\[\]]+`)
 )
 
 // ParseName gets a title and year out of a file name such as
 // "The.Example.Movie.2024.1080p.WEB.x265.mkv".
 func ParseName(path string) (string, int) {
-	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	base := strings.TrimSuffix(filepath.Base(strings.TrimPrefix(path, "drive:")), filepath.Ext(path))
 	words := strings.FieldsFunc(splitRE.ReplaceAllString(base, " "), func(r rune) bool { return r == ' ' })
 	year, end := 0, len(words)
 	for i, w := range words {
@@ -204,7 +205,7 @@ func (m *Movie) probe(ctx context.Context) error {
 		return err
 	}
 	m.ID, m.Subs = ID(path), []Subtitle{}
-	m.Title, m.Year = ParseName(path)
+	m.SetName()
 	m.Duration, _ = strconv.ParseFloat(p.Format.Duration, 64)
 	video, audio, direct := false, false, strings.Contains(p.Format.Name, "mp4")
 	var vStart, aStart float64

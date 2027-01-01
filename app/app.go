@@ -34,7 +34,9 @@ type settings struct {
 	SyncMS   int                `json:"syncMs"`
 	Full4K   bool               `json:"full4K"` // send 4K, which not every TV plays smoothly
 	Progress map[string]float64 `json:"progress"`
-	Watched  map[string]int64   `json:"watched"` // when each movie was last played
+	Watched  map[string]int64   `json:"watched"`  // when each movie was last played
+	Seen     map[string]bool    `json:"seen"`     // played to the end
+	StopEach bool               `json:"stopEach"` // do not go on to the next episode
 }
 
 // App holds the library and the player.
@@ -91,6 +93,9 @@ func New() (*App, error) {
 	if a.set.Watched == nil {
 		a.set.Watched = map[string]int64{}
 	}
+	if a.set.Seen == nil {
+		a.set.Seen = map[string]bool{}
+	}
 	a.player = &player{app: a}
 	a.drive = gdrive.New(filepath.Join(a.dir, "rclone.conf"))
 	a.loadDriveList()
@@ -134,12 +139,46 @@ func (a *App) update(f func(*settings)) {
 	}
 }
 
-func (a *App) setProgress(id string, pos float64) {
+func (a *App) setProgress(id string, pos float64, seen bool) {
 	a.update(func(s *settings) {
+		if seen {
+			s.Seen[id] = true
+		}
 		s.Progress[id] = pos
 		s.Watched[id] = time.Now().Unix()
 	})
 }
+
+// next is the episode after m, or nil.
+func (a *App) next(m *media.Movie) *media.Movie {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return following(m, a.all())
+}
+
+// following finds the episode after m. Specials lead to specials only, and the
+// last regular episode leads nowhere.
+func following(m *media.Movie, all []*media.Movie) *media.Movie {
+	if m.Episode == nil {
+		return nil
+	}
+	e, key := m.Episode, m.Episode.ShowKey()
+	var best *media.Episode
+	var found *media.Movie
+	for _, c := range all {
+		n := c.Episode
+		if n == nil || (n.Season == 0) != (e.Season == 0) || n.ShowKey() != key ||
+			n.Season < e.Season || n.Season == e.Season && n.Number <= max(e.Number, e.Last) {
+			continue
+		}
+		if best == nil || n.Season < best.Season || n.Season == best.Season && n.Number < best.Number {
+			best, found = n, c
+		}
+	}
+	return found
+}
+
+func (a *App) goesOn() bool { a.mu.Lock(); defer a.mu.Unlock(); return !a.set.StopEach }
 
 // findTV takes the only TV on the network when none was chosen, and follows the
 // chosen one when its address changes.
@@ -321,7 +360,19 @@ func (a *App) prepare(id string) error {
 	if m == nil {
 		return errors.New("that movie is gone")
 	}
-	need := uint64(m.Duration*12.3e6/8) * 2 // ffmpeg rewrites the file at the end
+	a.mu.Lock()
+	waiting := append([]string{a.prep.ID}, a.queue...)
+	rate := 8.3e6 / 8
+	if a.set.Full4K {
+		rate = 12.3e6 / 8
+	}
+	a.mu.Unlock()
+	need := uint64(m.Duration*rate) * 2 // ffmpeg rewrites the file at the end
+	for _, q := range waiting {
+		if w := a.movie(q); w != nil && q != id {
+			need += uint64(w.Duration * rate)
+		}
+	}
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(a.preparedDir(), &fs); err == nil && fs.Bavail*uint64(fs.Bsize) < need+5<<30 {
 		return fmt.Errorf("not enough disk space: this needs up to %d GB free", (need+5<<30)>>30)
@@ -370,6 +421,10 @@ type card struct {
 	Folder   string  `json:"folder"`
 	Progress float64 `json:"progress"`
 	Watched  int64   `json:"watched"`
+	Seen     bool    `json:"seen"`
+	Show     string  `json:"showKey"`
+	Next     string  `json:"next"`   // ID of the next episode
+	Direct   bool    `json:"direct"` // plays as it is at the chosen quality
 	Prepared bool    `json:"prepared"`
 	Queued   bool    `json:"queued"`
 }
@@ -399,8 +454,17 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/library", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		cards := []card{}
-		for _, m := range a.all() {
+		all := a.all()
+		for _, m := range all {
 			c := card{Movie: m, Folder: filepath.Base(filepath.Dir(m.Path)), Progress: a.set.Progress[m.ID], Watched: a.set.Watched[m.ID], Prepared: exists(media.PreparedPath(m, a.preparedDir(), a.set.width()))}
+			c.Seen = a.set.Seen[m.ID]
+			if m.Episode != nil {
+				c.Show = m.Episode.ShowKey()
+				if n := following(m, all); n != nil {
+					c.Next = n.ID
+				}
+			}
+			c.Direct = m.Direct && m.Width <= a.set.width()
 			for _, q := range a.queue {
 				c.Queued = c.Queued || q == m.ID
 			}
@@ -414,7 +478,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		s := a.player.state()
 		a.mu.Lock()
-		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "full4K": a.set.Full4K}
+		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "full4K": a.set.Full4K, "goOn": !a.set.StopEach}
 		a.mu.Unlock()
 		reply(w, out, nil)
 	})
@@ -479,6 +543,18 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		err = simple(func(ctx context.Context, c *cast.Client) error { return c.Play(ctx) })
 	case "seek":
 		err = p.seek(in.Value)
+	case "next":
+		err = p.change("Starting the next episode", func(_ context.Context, _ *cast.Client, x *session) (bool, error) {
+			n := a.next(x.movie)
+			if n == nil {
+				return false, errors.New("this is the last episode")
+			}
+			p.save()
+			x.turnTo(n)
+			return true, nil
+		})
+	case "goon":
+		a.update(func(s *settings) { s.StopEach = in.Value == 0 })
 	case "stop":
 		err = p.stop()
 	case "volume":
