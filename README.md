@@ -27,14 +27,12 @@ Episodes show up from 15 MB, as cartoons are often small.
 
 ## Google Drive
 
-    brew install rclone
+Install Google Drive for desktop (`brew install --cask google-drive`) and sign in to it. Its folders are found by themselves, and their movies show up next to the ones on the Mac. macOS may ask whether Terminal can read files managed by Google Drive; allow it.
 
-Then open the TV button at the top right, choose Connect next to Google Drive and sign in on Google's page. Homeflix asks for read-only access.
-
-- Movies over 100 MB in My Drive show up next to the ones on the Mac. For a movie that someone shared with you, add a shortcut to it in My Drive.
-- They play as they are or converted while you watch, like local files, so your internet has to keep up with the movie.
+- macOS fetches a movie while it plays, so your internet has to keep up with it, and the Drive app may keep what was read on the disk.
 - Subtitle files next to the movie are ready at once. Subtitles inside a movie are spread over the whole file, so the first time they are read in the background for a few minutes while the movie starts without them.
-- The sign-in is kept by rclone in `~/Library/Application Support/Homeflix/rclone.conf`, readable only by you. Disconnect deletes it; to withdraw the access at Google too, remove rclone at https://myaccount.google.com/connections.
+
+rclone is not used: the Google sign-in it shares between all its users is being retired.
 
 ## Smooth picture
 

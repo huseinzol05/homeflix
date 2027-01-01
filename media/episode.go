@@ -31,7 +31,6 @@ var (
 // ParseEpisode reads names such as "Show.S01E02.Title.1080p.mkv", "Show 1x02.mkv"
 // and "Show/Season 1/02 - Title.mkv". It returns nil for a movie.
 func ParseEpisode(path string) *Episode {
-	path = strings.TrimPrefix(path, "drive:")
 	dirs := strings.Split(filepath.Dir(path), "/")
 	base := spaced(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
 	num := func(s string) int { n, _ := strconv.Atoi(s); return n }

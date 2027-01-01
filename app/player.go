@@ -25,7 +25,7 @@ import (
 type session struct {
 	movie *media.Movie
 	token string
-	file  string  // the file or address to send as it is, or "" to convert
+	file  string  // the file to send as it is, or "" to convert
 	base  float64 // where the stream starts in the movie
 	sub   int     // subtitle index, -1 for none
 	sync  int     // milliseconds the sound is moved
@@ -192,11 +192,6 @@ func (p *player) load(ctx context.Context, x *session) error {
 			x.file = prepared
 		} else if x.movie.Direct && x.movie.Width <= x.width {
 			x.file = x.movie.Path
-		}
-	}
-	if x.sub >= 0 || x.file == "" || x.file == x.movie.Path { // not a prepared copy alone
-		if err := p.app.reach(ctx, x.movie); err != nil {
-			return err
 		}
 	}
 	note := ""
@@ -480,10 +475,6 @@ func (p *player) serveTV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp4")
-	if x.file != "" && x.movie.Remote && x.file == x.movie.Path {
-		passOn(w, r, x.movie.URL(x.file))
-		return
-	}
 	if x.file != "" {
 		f, err := os.Open(x.file)
 		if err != nil {

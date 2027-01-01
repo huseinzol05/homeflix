@@ -13,21 +13,17 @@ func TestParseEpisode(t *testing.T) {
 		"/m/Example Show/Season 2/S02E09.mkv":                       {"Example Show", 2, 9, 0, ""},
 		"/m/Example Show/Specials/01 Holiday.mkv":                   {"Example Show", 0, 1, 0, "Holiday"},
 		"/m/Example Show Season 5 Episode 12.mkv":                   {"Example Show", 5, 12, 0, ""},
-		"drive:Example Show/S01/01.mkv":                             {"Example Show", 1, 1, 0, ""},
-		"drive:Example.Show.S03E04.mkv":                             {"Example Show", 3, 4, 0, ""},
+		"/m/Example Show/S01/01.mkv":                                {"Example Show", 1, 1, 0, ""},
 		"/m/Example Show S01E01 1080p.mkv":                          {"Example Show", 1, 1, 0, ""},
 	} {
 		if got := ParseEpisode(path); got == nil || *got != want {
 			t.Errorf("%s: got %+v", path, got)
 		}
 	}
-	for _, path := range []string{"/m/Example.Movie.2024.1080p.mkv", "/m/Movie 1920x1080.mkv", "/m/12 Example Men.mkv", "/m/Ocean's 11 (2001).mkv", "/m/2001.A.Space.Story.1968.mkv", "drive:1917.mkv"} {
+	for _, path := range []string{"/m/Example.Movie.2024.1080p.mkv", "/m/Movie 1920x1080.mkv", "/m/12 Example Men.mkv", "/m/Ocean's 11 (2001).mkv", "/m/2001.A.Space.Story.1968.mkv", "/m/1917.mkv"} {
 		if got := ParseEpisode(path); got != nil {
 			t.Errorf("%s is a movie: got %+v", path, got)
 		}
-	}
-	if title, _ := ParseName("drive:1917.mkv"); title != "1917" {
-		t.Errorf("got %q", title)
 	}
 	a, b := Episode{Show: "PAW Patrol"}, Episode{Show: "Paw-Patrol"}
 	if a.ShowKey() != b.ShowKey() {
