@@ -142,9 +142,19 @@ func (p *player) setPower(on bool) { p.mu.Lock(); p.tvPower, p.apart = onOff(on)
 // watchPower keeps track of whether the TV is on, so that the page can show it.
 // It stays connected, as the TV then tells about a change by itself.
 func (p *player) watchPower() {
+	var looked time.Time
+	look := func() { // it may have a new address, or this Mac a new network
+		if time.Since(looked) > 15*time.Second {
+			looked = time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			p.app.findTV(ctx)
+		}
+	}
 	for ; ; time.Sleep(4 * time.Second) {
 		addr := p.app.tv().Addr
 		if addr == "" {
+			look()
 			continue
 		}
 		p.mu.Lock()
@@ -159,6 +169,7 @@ func (p *player) watchPower() {
 					p.missed()
 					p.op.Unlock()
 				}
+				look()
 				continue
 			}
 			c.Close()

@@ -445,11 +445,17 @@ async function setup(){
   drawDrive();
   $('folders').innerHTML=lib.folders.map(f=>`<li><span>${esc(f)}</span><button data-f="${esc(f)}">Remove</button></li>`).join('');
   $('wake').value=st?.tv.mac||'';$('wakeform').hidden=!st?.tv.addr;
-  $('tvs').innerHTML='<li>Looking for TVs…</li>';
-  try{const l=await get('/api/tvs');
-    $('tvs').innerHTML=l.map((t,i)=>`<li><span>${esc(t.name)}</span><button data-i="${i}">${t.addr===st?.tv.addr?'In use':'Use this TV'}</button></li>`).join('')||`<li>${st?.player.apart?esc(st.player.apart[0].toUpperCase()+st.player.apart.slice(1))+'.':'No TV found. Turn it on and check that it is on the same network.'}</li>`;
+  $('tvs').innerHTML='<li>Looking for TVs…</li>';lookForTVs(++looking);
+}
+// The list stays fresh while the window is open.
+let looking=0,lastTVs='';
+async function lookForTVs(n){
+  const on=()=>n===looking&&$('setup').open;
+  for(lastTVs='';on();await new Promise(r=>setTimeout(r,4000)))try{const l=await get('/api/tvs');if(!on())return;
+    const html=l.map((t,i)=>`<li><span>${esc(t.name)}</span><button data-i="${i}">${t.addr===st?.tv.addr?'In use':'Use this TV'}</button></li>`).join('')||`<li>${st?.player.apart?esc(st.player.apart[0].toUpperCase()+st.player.apart.slice(1))+'.':'No TV found. Turn it on and check that it is on the same network.'} Looking again by itself…</li>`;
     $('tvs').onclick=async e=>{const t=l[e.target.dataset.i];if(t&&await post('tv',t))$('setup').close()};
-  }catch(e){toast(e.message)}
+    if(html!==lastTVs)$('tvs').innerHTML=lastTVs=html;
+  }catch{} // the next try may work
 }
 $('settings').onclick=setup;
 $('folders').onclick=async e=>{const f=e.target.dataset.f;if(f&&await post('removefolder',{folder:f})){await load();setup()}};
@@ -581,9 +587,10 @@ function dress(sel){
 }
 for(const x of document.querySelectorAll('select'))dress(x);
 
-let subsOf='';
+let subsOf='',wasGone=false;
 function drawNow(){
-  const p=st.player,m=find(p.movie);$('now').hidden=!m&&!p.busy;
+  const p=st.player,m=find(p.movie);if(wasGone&&p.power==='on')toast(st.tv.name+' is there again');wasGone=!!p.apart;
+  $('now').hidden=!m&&!p.busy;
   $('tvname').textContent=st.tv.name?st.tv.name+(p.power?' · '+(p.power==='on'?'On':'Off'):''):'Choose a TV';$('dot').className='dot'+(p.power==='on'?' on':'');
   const sw=p.power==='on'?'Switch the TV off':p.power==='off'?'Switch the TV on':'Switch the TV on or off';if($('power').title!==sw){$('power').title=sw;$('power').setAttribute('aria-label',sw)}$('power').hidden=!st.tv.name;
   if(p.error&&p.error!==lastErr)toast(p.error);lastErr=p.error;
