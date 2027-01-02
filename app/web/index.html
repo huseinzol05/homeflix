@@ -101,7 +101,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 .ctl .who{flex:1 1 180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ctl .who small{display:block;color:var(--dim);font-size:13px}
 .ctl .pick{display:inline-flex;font-size:14px;padding:0 12px 0 16px;max-width:210px;margin-left:4px}.ctl .pick:hover{background:#383838}
-.body .pick{width:100%;max-width:340px;margin-top:8px}
+.body .pick{width:100%;max-width:340px;margin-top:8px}.box .pick{width:170px;height:48px;margin:0}
 .ctl .vol{display:flex;align-items:center;gap:8px;width:140px;margin-left:10px}
 #toast{position:fixed;z-index:9;left:50%;bottom:150px;transform:translateX(-50%);max-width:calc(100vw - 32px);padding:12px 18px;border-radius:4px;background:#fff;color:#000}
 @media(max-width:620px){.top span:last-child{display:none}:is(#addform,#pinform,#wakeform){flex-wrap:wrap}#hero{padding-bottom:70px}.ctl .vol{width:100px}}
@@ -148,6 +148,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
     <div class="meta" id="dmeta"></div>
     <div class="row-btn"><button class="btn main" id="dplay"><svg><use href="#i-play"/></svg><span id="dplaytext"></span></button><button class="btn" id="dhere"><svg><use href="#i-here"/></svg><span id="dheretext">Watch here</span></button><button class="btn" id="drestart">Play on TV from the start</button></div>
     <div><label class="f">Subtitles</label><select id="dsub" aria-label="Subtitles"></select></div>
+    <div class="box"><p><strong id="fsh">Find subtitles online</strong><span id="fsp"></span></p><div class="row-btn"><select id="fsl" aria-label="Language"></select><button class="btn" id="fsb">Find</button></div><button class="switch" id="fsa" role="switch"><i></i>Look for missing ones by itself</button></div>
     <div class="eps" id="eps" hidden><div class="head"><select id="season" aria-label="Season"></select><button class="switch" id="goon" role="switch"><i></i>Play the next episode by itself</button></div><div id="eplist"></div></div>
     <div class="box"><p><strong id="preph"></strong><span id="prepp"></span></p><button class="btn" id="prepb"></button></div>
     <p class="path" id="dpath"></p>
@@ -225,11 +226,14 @@ async function post(a,body={}){
     return await r.json()}catch{toast('Homeflix is not running. Start it again with the homeflix command.');return false}
   finally{tick()}
 }
+const track=s=>s.path||'#'+s.stream; // names a subtitle for the server
 const pref=()=>localStorage.getItem('sub')||'';
+// subFor is the subtitle with this name, or else one in the same language.
+const tongue=l=>l.replace(/ \(.*/,''),subFor=(m,w)=>{const i=w?m.subs.findIndex(s=>s.label===w):-1;return i<0&&w?m.subs.findIndex(s=>tongue(s.label)===tongue(w)):i};
 function play(m,start,sub){
-  if(sub===undefined){const w=pref();sub=w?m.subs.findIndex(s=>s.label===w):-1}
+  if(sub===undefined)sub=subFor(m,pref());
   if($('detail').open)$('detail').close();
-  toast('Starting '+m.title+' on the TV');post('play',{id:m.id,start,sub});
+  toast('Starting '+m.title+' on the TV');post('play',{id:m.id,start,track:m.subs[sub]?track(m.subs[sub]):''});
 }
 const meta=m=>`${m.year?`<span>${m.year}</span>`:''}<span>${length(m.duration)}</span><span class="tag">${quality(m)}</span>${m.hdr?'<span class="tag">HDR</span>':''}${m.subs.length?`<span>${m.subs.length} subtitle${m.subs.length>1?'s':''}</span>`:''}`;
 // A show stands for its episodes: it has their list, and the one to play now.
@@ -314,14 +318,52 @@ function show(id){
   const going=m.progress>30;
   $('dplaytext').textContent=going?'Resume at '+clock(m.progress):'Play on TV';$('drestart').hidden=!going;$('dheretext').textContent=going?'Resume here':'Watch here';
   $('dsub').innerHTML='<option value="-1">Off</option>'+m.subs.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join('');
-  $('dsub').value=m.subs.findIndex(s=>s.label===pref());$('dsub').disabled=!m.subs.length;if($('dsub').selectedIndex<0)$('dsub').value='-1';
+  $('dsub').value=subFor(m,pref());$('dsub').disabled=!m.subs.length;if($('dsub').selectedIndex<0)$('dsub').value='-1';
   drawPrep();if(!$('detail').open)$('detail').showModal();
 }
 const chosen=()=>{const m=find(open),i=+$('dsub').value;localStorage.setItem('sub',i<0?'':m.subs[i].label);return i};
 $('dplay').onclick=()=>{const m=find(open);play(m,m.progress>30?m.progress:0,chosen())};
 $('dhere').onclick=()=>{const m=find(open);chosen();watch(m,m.progress>30?m.progress:0)};
 $('drestart').onclick=()=>play(find(open),0,chosen());
+// Subtitles from the internet, for a movie or for what a season lacks.
+const langs={eng:'English',may:'Malay',ind:'Indonesian',zho:'Chinese',tam:'Tamil',hin:'Hindi',ara:'Arabic',jpn:'Japanese',kor:'Korean',tha:'Thai',vie:'Vietnamese',spa:'Spanish',por:'Portuguese',fra:'French',deu:'German',ita:'Italian',nld:'Dutch',pol:'Polish',rus:'Russian',ukr:'Ukrainian',tur:'Turkish',swe:'Swedish',dan:'Danish',nor:'Norwegian',fin:'Finnish',ell:'Greek',ces:'Czech',hun:'Hungarian',ron:'Romanian'};
+$('fsl').innerHTML=Object.entries(langs).map(([c,n])=>`<option value="${c}">${n}</option>`).join('');
+let finding=false,said=null; // said is the last answer, for the window it belongs to
+const lacking=()=>inSeason().filter(m=>!m.subs.some(s=>tongue(s.label)===langs[$('fsl').value]));
+const asked=()=>[openShow||open,openShow?$('season').value:'',$('fsl').value].join();
+function drawFind(){
+  if(!st)return;
+  if(!finding&&$('fsl').value!==st.subLang)$('fsl').value=st.subLang;
+  $('fsa').setAttribute('aria-checked',!!st.findSubs);
+  const name=langs[$('fsl').value]||'',m=find(open);if(!m||finding)return;
+  const n=openShow?lacking().length:0,again=!openShow&&m.subs.some(s=>s.label===name+' (found online)');
+  $('fsb').disabled=!!openShow&&!n;$('fsb').textContent=again?'Find another':'Find';
+  if(said?.for!==asked())said=null;
+  $('fsp').textContent=said?said.text:openShow?(n?`${n} episode${n>1?'s':''} of this season without ${name} subtitles.`:`This season has ${name} subtitles.`):again?'Do they not fit? Try the next ones.':'From OpenSubtitles. Only the title and the episode are sent.';
+}
+$('fsl').onchange=()=>{st.subLang=$('fsl').value;post('sublang',{name:st.subLang});drawFind()};
+$('fsa').onclick=()=>post('autosubs',{value:st.findSubs?0:1});
+$('fsb').onclick=async()=>{
+  const name=$('fsl').value,list=openShow?lacking().map(m=>m.id):[open],b=$('fsb'),key=asked(),here=()=>$('detail').open&&asked()===key;let got=0,text='';
+  finding=true;b.disabled=$('fsl').disabled=true;
+  try{
+    for(const [i,x] of list.entries()){
+      b.textContent=list.length>1?`Looking, ${i+1} of ${list.length}`:'Looking';
+      const r=await fetch('/api/findsub',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x,name})});
+      if(r.ok)got++;else text=(await r.json().catch(()=>({}))).error||'that did not work';
+    }
+    await load();
+    if(list.length>1)text=got<list.length?`Found for ${got} of ${list.length} episodes`:'';
+  }catch{text='Homeflix did not answer'}
+  finding=false;$('fsl').disabled=false;
+  if(here()){
+    if(got){localStorage.setItem('sub',langs[name]+' (found online)');if(openShow)showShow(openShow,+$('season').value);else show(open)}
+    if(text)said={for:key,text:text[0].toUpperCase()+text.slice(1)+'.'};
+  }
+  drawFind();
+};
 function drawPrep(){
+  drawFind();
   if(openShow)return drawPrepSeason();
   const m=find(open);if(!m)return;const p=st?.prep||{},b=$('prepb');b.hidden=false;
   if(m.direct)return $('preph').textContent='Ready for the TV',$('prepp').textContent='The TV plays this file as it is, and its remote can move to any point.',b.hidden=true;
@@ -430,7 +472,7 @@ function louder(d){volDrag=true;$('vol').value=+$('vol').value+d;clearTimeout(vo
 $('next').onclick=()=>{clearTimeout(hopT);drag=false;return post('next').then(load)};$('toggle').onclick=()=>post(st.player.state==='PAUSED'?'resume':'pause');$('stop').onclick=()=>post('stop').then(load);
 $('vol').oninput=()=>volDrag=true;$('vol').onchange=()=>post('volume',{value:$('vol').value/100}).then(()=>volDrag=false);
 $('rate').onchange=()=>post('rate',{value:+$('rate').value});$('quality').onchange=()=>post('quality',{value:+$('quality').value}).then(load);$('sync').onchange=()=>post('sync',{value:+$('sync').value});
-$('sub').onchange=()=>{const i=+$('sub').value,m=find(st.player.movie);localStorage.setItem('sub',i<0?'':m.subs[i].label);post('subtitle',{sub:i})};
+$('sub').onchange=()=>{const t=$('sub').value,m=find(st.player.movie);localStorage.setItem('sub',m.subs.find(s=>track(s)===t)?.label||'');post('subtitle',{track:t})};
 
 // Watching in this browser. The server forgets a movie that was paused for some
 // minutes; it is then opened again at the same place.
@@ -440,7 +482,7 @@ const tell=(a,x,value)=>fetch('/api/'+a,{method:'POST',keepalive:true,headers:{'
 function watch(m,start){
   if($('detail').open)$('detail').close();
   drop();
-  here={m,at:start>m.duration-5?0:start,sub:pref(),key:'',ready:false,play:true,tries:0,convert:false};
+  here={m,at:start>m.duration-5?0:start,sub:m.subs[subFor(m,pref())]?.label||'',key:'',ready:false,play:true,tries:0,convert:false};
   $('wtitle').textContent=m.title;$('wnext').hidden=!m.next;
   if(!$('watch').open)$('watch').showModal();
   video.focus();connect(here);
@@ -539,7 +581,7 @@ function dress(sel){
 }
 for(const x of document.querySelectorAll('select'))dress(x);
 
-let subFor='';
+let subsOf='';
 function drawNow(){
   const p=st.player,m=find(p.movie);$('now').hidden=!m&&!p.busy;
   $('tvname').textContent=st.tv.name?st.tv.name+(p.power?' · '+(p.power==='on'?'On':'Off'):''):'Choose a TV';$('dot').className='dot'+(p.power==='on'?' on':'');
@@ -554,7 +596,7 @@ function drawNow(){
   if(!drag){$('seek').value=p.time;$('t0').textContent=clock(p.time)}
   if(!volDrag)$('vol').value=p.volume*100;
   const paused=p.state==='PAUSED';$('toggleicon').setAttribute('href',paused?'#i-play':'#i-pause');$('toggle').setAttribute('aria-label',paused?'Play':'Pause');
-  if(subFor!==m.id){subFor=m.id;$('sub').innerHTML='<option value="-1">Subtitles off</option>'+m.subs.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join('')}
+  const key=m.id+m.subs.map(track);if(subsOf!==key){subsOf=key;$('sub').innerHTML='<option value="">Subtitles off</option>'+m.subs.map(s=>`<option value="${esc(track(s))}">${esc(s.label)}</option>`).join('')}
   for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync],['quality',st.full4K?3840:1920]])if($(id).value!==String(v))$(id).value=v;
 }
 async function tick(){try{st=await get('/api/state');document.body.classList.toggle('guest',!st.owner);drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}

@@ -24,6 +24,7 @@ import (
 
 	"github.com/huseinzol05/homeflix/cast"
 	"github.com/huseinzol05/homeflix/media"
+	"github.com/huseinzol05/homeflix/subsearch"
 	"github.com/huseinzol05/homeflix/torrents"
 )
 
@@ -39,6 +40,8 @@ type settings struct {
 	Watched  map[string]int64   `json:"watched"`  // when each movie was last played
 	Seen     map[string]bool    `json:"seen"`     // played to the end
 	StopEach bool               `json:"stopEach"` // do not go on to the next episode
+	SubLang  string             `json:"subLang"`  // of subtitles to look for, such as eng
+	FindSubs bool               `json:"findSubs"` // look for missing ones without being asked
 }
 
 // App holds the library and the player.
@@ -51,6 +54,9 @@ type App struct {
 	viewers    *viewers
 	torrents   *torrents.Manager
 	rescan     chan struct{}
+	subs       *subsearch.Client
+	subOp      sync.Mutex                 // one search at a time
+	subHad     map[string]map[string]bool // what was found before; needs subOp
 
 	mu       sync.Mutex
 	set      settings
@@ -76,7 +82,7 @@ func New() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{home: home, dir: filepath.Join(home, "Library/Application Support/Homeflix"), cache: filepath.Join(home, "Library/Caches/Homeflix"), rescan: make(chan struct{}, 1), fetching: map[string]bool{}}
+	a := &App{home: home, dir: filepath.Join(home, "Library/Application Support/Homeflix"), cache: filepath.Join(home, "Library/Caches/Homeflix"), rescan: make(chan struct{}, 1), fetching: map[string]bool{}, subs: subsearch.New(), subHad: map[string]map[string]bool{}}
 	for _, d := range []string{a.dir, a.cache, a.preparedDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
@@ -128,6 +134,7 @@ func New() (*App, error) {
 	go a.viewers.tidy()
 	go a.player.watchPower()
 	go a.prepareLoop()
+	go a.subsLoop()
 	go func() { // also later: routers give out new addresses
 		for ; ; time.Sleep(5 * time.Minute) {
 			if a.player.state().Movie == "" {
@@ -329,6 +336,9 @@ func (a *App) scan() {
 		list = append(list, m)
 	}
 	a.mu.Lock()
+	for _, m := range list {
+		a.addFound(m) // now, as some may have been found during the scan
+	}
 	a.movies = list
 	a.mu.Unlock()
 }
@@ -541,7 +551,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		s := a.player.state()
 		a.mu.Lock()
-		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "full4K": a.set.Full4K, "goOn": !a.set.StopEach, "owner": onThisMac(r)}
+		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "full4K": a.set.Full4K, "goOn": !a.set.StopEach, "owner": onThisMac(r), "subLang": a.set.subLang(), "findSubs": a.set.FindSubs}
 		a.mu.Unlock()
 		reply(w, out, nil)
 	})
@@ -571,7 +581,7 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID     string  `json:"id"`
 		Start  float64 `json:"start"`
-		Sub    int     `json:"sub"`
+		Track  string  `json:"track"` // the subtitle, or "" for none
 		Value  float64 `json:"value"`
 		Name   string  `json:"name"`
 		Addr   string  `json:"addr"`
@@ -602,7 +612,7 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("that movie is gone")
 			break
 		}
-		err = p.play(m, in.Start, in.Sub)
+		err = p.play(m, in.Start, subIndex(m, in.Track))
 	case "watch":
 		m := a.movie(in.ID)
 		if m == nil {
@@ -632,6 +642,19 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 			x.turnTo(n)
 			return true, nil
 		})
+	case "findsub":
+		m := a.movie(in.ID)
+		if m == nil || !langRE.MatchString(in.Name) {
+			err = errors.New("that movie is gone")
+			break
+		}
+		err = a.findSub(r.Context(), m.ID, in.Name, false)
+	case "sublang":
+		if langRE.MatchString(in.Name) {
+			a.update(func(s *settings) { s.SubLang = in.Name })
+		}
+	case "autosubs":
+		a.update(func(s *settings) { s.FindSubs = in.Value != 0 })
 	case "goon":
 		a.update(func(s *settings) { s.StopEach = in.Value == 0 })
 	case "stop":
@@ -645,10 +668,12 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		})
 	case "subtitle":
 		err = p.change("Changing subtitles", func(_ context.Context, _ *cast.Client, x *session) (bool, error) {
-			if in.Sub < -1 || in.Sub >= len(x.movie.Subs) {
+			if m := a.movie(x.movie.ID); m != nil {
+				x.movie = m // with the subtitles that were found since
+			}
+			if x.sub = subIndex(x.movie, in.Track); x.sub < 0 && in.Track != "" {
 				return false, errors.New("no such subtitle")
 			}
-			x.sub = in.Sub
 			return true, nil
 		})
 	case "sync":

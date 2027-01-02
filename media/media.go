@@ -228,7 +228,7 @@ func (m *Movie) probe(ctx context.Context) error {
 		case "subtitle":
 			switch s.Codec {
 			case "subrip", "ass", "ssa", "mov_text", "webvtt", "text":
-				label := languageName(s.Tags["language"])
+				label := LanguageName(s.Tags["language"])
 				if t := s.Tags["title"]; t != "" {
 					label += " (" + t + ")"
 				}
@@ -281,7 +281,7 @@ func matchSidecars(path string, names map[string]int64) []Subtitle {
 			if label == "" {
 				label = "Subtitle file"
 			} else {
-				label = languageName(label)
+				label = LanguageName(label)
 			}
 			out = append(out, Subtitle{Label: label, Path: p, Modified: changed})
 		}
@@ -292,7 +292,8 @@ func matchSidecars(path string, names map[string]int64) []Subtitle {
 
 var languages = map[string]string{"eng": "English", "en": "English", "may": "Malay", "msa": "Malay", "ms": "Malay", "ind": "Indonesian", "chi": "Chinese", "zho": "Chinese", "jpn": "Japanese", "kor": "Korean", "tam": "Tamil", "hin": "Hindi", "ara": "Arabic", "fre": "French", "fra": "French", "ger": "German", "deu": "German", "spa": "Spanish", "por": "Portuguese", "ita": "Italian", "dut": "Dutch", "nld": "Dutch", "rus": "Russian", "ukr": "Ukrainian", "pol": "Polish", "tur": "Turkish", "swe": "Swedish", "dan": "Danish", "fin": "Finnish", "nno": "Norwegian", "nor": "Norwegian", "nob": "Norwegian", "gre": "Greek", "ell": "Greek", "cze": "Czech", "ces": "Czech", "hun": "Hungarian", "rum": "Romanian", "ron": "Romanian", "bul": "Bulgarian", "hrv": "Croatian", "est": "Estonian", "lav": "Latvian", "lit": "Lithuanian", "ice": "Icelandic", "isl": "Icelandic", "tha": "Thai", "vie": "Vietnamese"}
 
-func languageName(code string) string {
+// LanguageName is the English name of a language code, or the code itself.
+func LanguageName(code string) string {
 	if n := languages[strings.ToLower(code)]; n != "" {
 		return n
 	}

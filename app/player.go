@@ -104,7 +104,7 @@ type PlayerState struct {
 	Time     float64 `json:"time"`
 	Duration float64 `json:"duration"`
 	Volume   float64 `json:"volume"`
-	Sub      int     `json:"sub"`
+	Sub      string  `json:"sub"` // its track name, or "" for none
 	Sync     int     `json:"sync"`
 	Rate     float64 `json:"rate"`
 	Direct   bool    `json:"direct"`
@@ -116,7 +116,7 @@ type PlayerState struct {
 func (p *player) state() PlayerState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := PlayerState{State: "IDLE", Busy: p.busy, Error: p.err, Note: p.note, Sub: -1, Rate: 1, Power: p.tvPower}
+	s := PlayerState{State: "IDLE", Busy: p.busy, Error: p.err, Note: p.note, Rate: 1, Power: p.tvPower}
 	if p.client != nil {
 		c := p.client.Status()
 		s.Online, s.Volume, s.TVApp = true, c.Volume, c.App
@@ -129,7 +129,10 @@ func (p *player) state() PlayerState {
 	}
 	if x := p.sess; x != nil {
 		s.Movie, s.Time, s.Duration = x.movie.ID, x.pos, x.movie.Duration
-		s.Sub, s.Sync, s.Rate, s.Direct = x.sub, x.sync, x.rate, x.file != ""
+		s.Sync, s.Rate, s.Direct = x.sync, x.rate, x.file != ""
+		if x.sub >= 0 {
+			s.Sub = track(x.movie.Subs[x.sub])
+		}
 	}
 	return s
 }

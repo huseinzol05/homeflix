@@ -7,7 +7,7 @@ A Netflix-style page for the movies on your Mac. Pick one and it plays on a TV w
 - Movies, shows with seasons, continue watching, and the next episode by itself
 - Plays what the TV cannot: 10-bit HEVC, MKV and surround sound are converted while you watch, on the Mac's video hardware
 - Or watch in the browser, also on a phone or another computer at home
-- Subtitles from the movie or from a file next to it
+- Subtitles from the movie, from a file next to it, or found on the internet
 - Downloads from magnet links and `.torrent` files, directly or through your Real-Debrid account
 - Google Drive, through Google's own Mac app
 - One Go program and one HTML page; no account, no tracking
@@ -29,6 +29,8 @@ The page opens at http://localhost:8484. It lists videos over 100 MB from Downlo
 - **Prepare for TV** converts the whole movie first, for a computer that is too slow to do it while you watch.
 
 Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with the same name next to it. Picture subtitles (PGS, VobSub) are not supported.
+
+When a movie has none in your language, **Find** in its window looks for them at [OpenSubtitles](https://www.opensubtitles.org), through the public [Stremio](https://www.stremio.com) services, without an account. It prefers those made for the same release and the same frame rate, and turns down those that do not run to the end of the movie. If they do not fit after all, **Find another** takes the next ones. Homeflix can also look for missing ones by itself; that is off until you switch it on. What it finds is kept with its settings, not next to your movies.
 
 On the page, the space bar pauses, and the left and right arrows skip 10 seconds. Quick presses add up to one skip.
 
@@ -113,7 +115,7 @@ Its DLNA player (ExoPlayer) did not play the two 10-bit files we tried. `dlna` a
 
 ## Privacy
 
-The page answers only on this computer, unless you start it with `-host`. The TV fetches the movie from a second port under a random address, which serves only what is playing. Nothing is sent to the internet, apart from downloads you start and reading Google Drive when it is connected. A direct torrent download shows your internet address to the others who share it, as with any torrent program.
+The page answers only on this computer, unless you start it with `-host`. The TV fetches the movie from a second port under a random address, which serves only what is playing. Nothing is sent to the internet, apart from downloads you start, reading Google Drive when it is connected, and looking for subtitles, which sends the title, the year and the episode. A direct torrent download shows your internet address to the others who share it, as with any torrent program.
 
 Settings are in `~/Library/Application Support/Homeflix`, with prepared movies in `prepared`. Pictures and subtitles are in `~/Library/Caches/Homeflix`.
 
