@@ -103,3 +103,28 @@ func TestEvenSound(t *testing.T) {
 		t.Errorf("%.1f dB before the loud part, and %.1f dB after it", quiet, after)
 	}
 }
+
+// Effects keep their level while somebody speaks.
+func TestEffectsDoNotSink(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	// An effect of 3 kHz on the left and right, and a voice of 300 Hz in the
+	// middle from 2 to 4 s.
+	const effect, voice = "0.01*sin(2*PI*3000*t)", "if(between(t\\,2\\,4)\\,0.1\\,0)*sin(2*PI*300*t)"
+	pcm := run(t, "-f", "lavfi", "-i", "aevalsrc='"+effect+"|"+effect+"|"+voice+"|0|0|0':c=5.1:s=48000:d=5",
+		"-af", "aresample=48000:async=1000:first_pts=0"+surround+",highpass=f=2000:p=2,highpass=f=2000:p=2", "-f", "s16le", "-")
+	level := func(from, to float64) float64 {
+		sum, n := 0.0, 0
+		for i := int(from*48000) * 4; i < int(to*48000)*4; i += 4 {
+			v := float64(int16(uint16(pcm[i])|uint16(pcm[i+1])<<8)) / 32768
+			sum, n = sum+v*v, n+1
+		}
+		return 10 * math.Log10(sum/float64(n))
+	}
+	alone, under := level(1, 1.9), level(3, 3.9)
+	t.Logf("effect alone %.1f dB, under a voice %.1f dB", alone, under)
+	if math.Abs(alone-under) > 1 {
+		t.Errorf("the effect goes from %.1f to %.1f dB when somebody speaks", alone, under)
+	}
+}
