@@ -28,7 +28,10 @@ type Media struct {
 	Image       string
 	Duration    float64
 	Start       float64
+	Paused      bool // wait for Play after loading
 	Subtitles   []Subtitle
+	// SubtitleScale is their size; 0 and 1 are normal.
+	SubtitleScale float64
 	// HLSVideoFormat is "fmp4" for HLS streams with fMP4 segments.
 	HLSVideoFormat string
 }
@@ -387,6 +390,14 @@ func (c *Client) launch(ctx context.Context) (string, error) {
 	return t, c.connect(t)
 }
 
+func subtitleStyle(scale float64) map[string]any {
+	if scale <= 0 {
+		scale = 1
+	}
+	return map[string]any{"backgroundColor": "#00000000", "foregroundColor": "#FFFFFFFF",
+		"edgeType": "OUTLINE", "edgeColor": "#000000FF", "fontScale": scale}
+}
+
 // Load plays m and returns once the TV has accepted or refused it.
 func (c *Client) Load(ctx context.Context, m Media) error {
 	dest, err := c.launch(ctx)
@@ -413,14 +424,13 @@ func (c *Client) Load(ctx context.Context, m Media) error {
 				"trackContentId": s.URL, "trackContentType": "text/vtt", "name": s.Name, "language": s.Language})
 		}
 		media["tracks"] = tracks
-		media["textTrackStyle"] = map[string]any{"backgroundColor": "#00000000", "foregroundColor": "#FFFFFFFF",
-			"edgeType": "OUTLINE", "edgeColor": "#000000FF", "fontScale": 1.0}
+		media["textTrackStyle"] = subtitleStyle(m.SubtitleScale)
 		active = append(active, 1)
 	}
 	c.mu.Lock()
 	c.status.Duration = m.Duration
 	c.mu.Unlock()
-	return c.request(ctx, dest, nsMedia, map[string]any{"type": "LOAD", "media": media, "autoplay": true,
+	return c.request(ctx, dest, nsMedia, map[string]any{"type": "LOAD", "media": media, "autoplay": !m.Paused,
 		"currentTime": m.Start, "activeTrackIds": active}, func(t string, _ json.RawMessage) (bool, error) {
 		if t != "MEDIA_STATUS" {
 			return false, nil
@@ -463,6 +473,11 @@ func (c *Client) Tracks(ctx context.Context, ids ...int) error {
 		ids = []int{}
 	}
 	return c.media(ctx, map[string]any{"type": "EDIT_TRACKS_INFO", "activeTrackIds": ids})
+}
+
+// SubtitleScale changes the size of the subtitles; 1 is normal.
+func (c *Client) SubtitleScale(ctx context.Context, scale float64) error {
+	return c.media(ctx, map[string]any{"type": "EDIT_TRACKS_INFO", "textTrackStyle": subtitleStyle(scale)})
 }
 
 // Refresh asks the player for its current state.

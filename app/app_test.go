@@ -85,7 +85,7 @@ func TestNextEpisode(t *testing.T) {
 		}
 	}
 	x := session{movie: e1, sub: 1, pos: 99}
-	if x.turnTo(e3); x.movie != e3 || x.sub != 1 || x.pos != 0 {
+	if x.turnTo(e3, 0); x.movie != e3 || x.sub != 1 || x.pos != 0 {
 		t.Errorf("got %+v", x)
 	}
 }

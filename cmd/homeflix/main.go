@@ -18,7 +18,7 @@ import (
 )
 
 func main() {
-	host := flag.String("host", "127.0.0.1", "address to listen on; 0.0.0.0 lets other devices on your network in, without a password")
+	host := flag.String("host", "127.0.0.1", "address to listen on; 0.0.0.0 lets other devices on your network in; set a PIN for them on the page")
 	port := flag.Int("port", 8484, "port of the page")
 	open := flag.Bool("open", true, "open the page in the browser")
 	flag.BoolVar(&app.Verbose, "v", false, "log what the TV asks for")
@@ -40,7 +40,7 @@ func main() {
 	}
 	// Ask first: macOS lets 0.0.0.0 and 127.0.0.1 share a port, and then two run.
 	quick := http.Client{Timeout: 3 * time.Second}
-	if r, err := quick.Get(url + "/api/state"); err == nil && r.StatusCode == 200 {
+	if r, err := quick.Get(url + "/api/state"); err == nil && (r.StatusCode == 200 || r.StatusCode == 401) { // 401 asks for the PIN
 		fmt.Println("Homeflix is already running at", url)
 		fmt.Println("To change its options, stop it first.")
 		show()
@@ -58,6 +58,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	a.Args = []string{"-open=false", "-host", *host, "-port", strconv.Itoa(*port)}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {

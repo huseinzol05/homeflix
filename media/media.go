@@ -40,13 +40,36 @@ type Movie struct {
 	Height   int        `json:"height"`
 	HDR      bool       `json:"hdr"`
 	FPS      float64    `json:"fps"`
-	Channels int        `json:"-"`      // of the sound; 6 for 5.1
-	Effects  int        `json:"-"`      // dB to add to the effects of surround sound
+	Channels int        `json:"-"` // of the sound; 6 for 5.1
+	Effects  int        `json:"-"` // dB to add to the effects of surround sound
+	Sounds   []Sound    `json:"sounds"`
+	Sound    int        `json:"-"`      // which of them to play
 	Rate     string     `json:"-"`      // FPS as ffmpeg writes it, such as 24000/1001
 	Direct   bool       `json:"direct"` // the TV can play the file as it is
 	Web      bool       `json:"web"`    // and so can any browser
 	Subs     []Subtitle `json:"subs"`
 	Remote   bool       `json:"remote"` // in a cloud folder, so reading all of it is slow
+}
+
+// Sound is one sound track of a movie.
+type Sound struct {
+	Label    string `json:"label"`
+	Language string `json:"language"`
+	Stream   int    `json:"stream"` // stream index in the movie
+	Channels int    `json:"-"`
+	Extra    bool   `json:"-"` // a commentary or the like, which nobody wants unasked
+}
+
+var extraRE = regexp.MustCompile(`(?i)comment|descri`)
+
+// WithSound is m with another of its sound tracks. Players take the first one
+// of a file by themselves, so for the others the movie has to be converted.
+func (m *Movie) WithSound(i int) *Movie {
+	c := *m
+	if i > 0 && i < len(m.Sounds) {
+		c.Sound, c.Channels, c.Direct, c.Web = i, m.Sounds[i].Channels, false, false
+	}
+	return &c
 }
 
 // input is the ffmpeg arguments that open path.
@@ -193,11 +216,12 @@ func (m *Movie) probe(ctx context.Context) error {
 	if err := json.Unmarshal(out, &p); err != nil {
 		return err
 	}
-	m.ID, m.Subs = ID(path), []Subtitle{}
+	m.ID, m.Subs, m.Sounds = ID(path), []Subtitle{}, []Sound{}
 	m.SetName()
 	m.Duration, _ = strconv.ParseFloat(p.Format.Duration, 64)
 	video, audio, direct := false, false, strings.Contains(p.Format.Name, "mp4")
-	web := direct // the two do not depend on each other below: either track can come first
+	web := direct                       // the two do not depend on each other below: either track can come first
+	firstDefault, other := false, false // a sound track after the first is the default one
 	var vStart, aStart float64
 	for _, s := range p.Streams {
 		start, _ := strconv.ParseFloat(s.StartTime, 64)
@@ -221,10 +245,30 @@ func (m *Movie) probe(ctx context.Context) error {
 			direct = direct && plain && (h264 || s.Codec == "hevc")
 			web = web && plain && h264
 		case "audio":
+			title := s.Tags["title"]
+			label := LanguageName(s.Tags["language"])
+			if label == LanguageName("") {
+				label = fmt.Sprintf("Sound track %d", len(m.Sounds)+1)
+			}
+			if title != "" {
+				label += " (" + title + ")"
+			} else if s.Channels == 6 || s.Channels == 8 {
+				label += fmt.Sprintf(" %d.1", s.Channels-1)
+			}
+			for _, o := range m.Sounds {
+				if o.Label == label {
+					label += fmt.Sprintf(", track %d", len(m.Sounds)+1)
+					break
+				}
+			}
+			m.Sounds = append(m.Sounds, Sound{Label: label, Language: s.Tags["language"], Stream: s.Index, Channels: s.Channels,
+				Extra: extraRE.MatchString(title) || s.Disp["comment"] == 1 || s.Disp["visual_impaired"] == 1})
 			if audio {
+				other = other || s.Disp["default"] == 1 && !firstDefault
 				continue
 			}
 			audio, aStart, m.Channels = true, start, s.Channels
+			firstDefault = s.Disp["default"] == 1
 			web = web && (s.Codec == "aac" || s.Codec == "mp3") // browsers mix surround sound down
 			direct = direct && (s.Codec == "aac" || s.Codec == "mp3") && s.Channels <= 2
 		case "subtitle":
@@ -240,6 +284,9 @@ func (m *Movie) probe(ctx context.Context) error {
 	}
 	if !video {
 		return fmt.Errorf("%s has no video", filepath.Base(path))
+	}
+	if other { // players would take that one
+		direct, web = false, false
 	}
 	// Players differ in how they honour late-starting tracks; converting evens them out.
 	if d := vStart - aStart; audio && (d > 0.02 || d < -0.02) {
@@ -370,7 +417,7 @@ func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 	} else if sync < 0 {
 		af += fmt.Sprintf(",atrim=start=%.6f,asetpts=PTS-STARTPTS", -sync)
 	}
-	return append(append(a, input(m.Path)...), "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-map_chapters", "-1",
+	return append(append(a, input(m.Path)...), "-map", "0:V:0", "-map", fmt.Sprintf("0:a:%d?", m.Sound), "-sn", "-dn", "-map_chapters", "-1",
 		"-vf", vf, "-c:v", "hevc_videotoolbox", "-b:v", strconv.Itoa(bitRate(width)), "-tag:v", "hvc1", "-g", "48",
 		"-af", af, "-c:a", "aac", "-ac", "2", "-b:a", "224k", "-max_muxing_queue_size", "4096")
 }
@@ -387,6 +434,9 @@ func PreparedPath(m *Movie, dir string, width int) string {
 	sound := ""
 	if m.Channels > 2 { // copies from before the sound was evened out do not count
 		sound = "-even2"
+	}
+	if m.Sound > 0 {
+		sound = fmt.Sprintf("-a%d", m.Sound) + sound
 	}
 	return filepath.Join(dir, fmt.Sprintf("%s-%d-%d%s.mp4", m.ID, m.Modified, min(width, m.Width), sound))
 }

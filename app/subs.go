@@ -99,6 +99,7 @@ func (a *App) findSub(ctx context.Context, id, lang string, missing bool) error 
 		return err
 	}
 	had[got] = true
+	a.update(func(s *settings) { delete(s.SubMS, subKey(m, path)) }) // that was for the last one
 	log.Printf("found %s subtitles for %q", media.LanguageName(lang), m.Title)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -121,6 +122,25 @@ func track(s media.Subtitle) string {
 	}
 	return fmt.Sprint("#", s.Stream)
 }
+
+// subKey names a subtitle of a movie in the settings.
+func subKey(m *media.Movie, track string) string { return m.ID + " " + track }
+
+// subMS is how much later than its file says a subtitle is shown.
+func (a *App) subMS(m *media.Movie, track string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.set.SubMS[subKey(m, track)]
+}
+
+func (s *settings) subSize() int {
+	if s.SubSize == 0 {
+		return 100
+	}
+	return s.SubSize
+}
+
+func (a *App) subSize() int { a.mu.Lock(); defer a.mu.Unlock(); return a.set.subSize() }
 
 // subIndex is the place of a track in the subtitles of m, or -1.
 func subIndex(m *media.Movie, name string) int {

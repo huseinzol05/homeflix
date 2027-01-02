@@ -30,6 +30,8 @@ type session struct {
 	live  *media.Live // the conversion, when it can look like a file
 	base  float64     // where the stream starts in the movie
 	sub   int         // subtitle index, -1 for none
+	subMS int         // milliseconds it is shown later
+	sound int         // sound track
 	sync  int         // milliseconds the sound is moved
 	fx    int         // dB the effects are made louder
 	width int         // widest picture to send
@@ -38,7 +40,12 @@ type session struct {
 	tries int  // restarts since it last played well
 	auto  bool // nobody asked for it, so it must not switch the TV on
 	good  int  // seconds played since the last start
+	// paused is how it was last seen on the TV. A new stream starts the same way.
+	paused bool
 }
+
+// source is the movie the way this session sends it.
+func (x *session) source() *media.Movie { return x.movie.WithSound(x.sound).WithEffects(x.fx) }
 
 // whole reports whether the TV got a file it can move around in.
 func (x *session) whole() bool { return x.file != "" || x.live != nil }
@@ -60,8 +67,10 @@ func (p *player) closeLive(x *session) {
 	}
 }
 
-// turnTo makes x a session for another episode, with the same kind of subtitles.
-func (x *session) turnTo(m *media.Movie) {
+// turnTo makes x a session for another episode, with one of its sound tracks and
+// the same kind of subtitles.
+func (x *session) turnTo(m *media.Movie, sound int) {
+	x.sound = sound
 	label := ""
 	if x.sub >= 0 {
 		label = x.movie.Subs[x.sub].Label
@@ -107,6 +116,8 @@ type PlayerState struct {
 	Duration float64 `json:"duration"`
 	Volume   float64 `json:"volume"`
 	Sub      string  `json:"sub"` // its track name, or "" for none
+	SubMS    int     `json:"subMs"`
+	Sound    int     `json:"sound"` // its stream
 	Sync     int     `json:"sync"`
 	Rate     float64 `json:"rate"`
 	Direct   bool    `json:"direct"`
@@ -134,7 +145,10 @@ func (p *player) state() PlayerState {
 		s.Movie, s.Time, s.Duration = x.movie.ID, x.pos, x.movie.Duration
 		s.Sync, s.Rate, s.Direct = x.sync, x.rate, x.file != ""
 		if x.sub >= 0 {
-			s.Sub = track(x.movie.Subs[x.sub])
+			s.Sub, s.SubMS = track(x.movie.Subs[x.sub]), x.subMS
+		}
+		if x.sound < len(x.movie.Sounds) {
+			s.Sound = x.movie.Sounds[x.sound].Stream
 		}
 	}
 	return s
@@ -277,7 +291,7 @@ func (p *player) play(m *media.Movie, start float64, sub int) error {
 		if start > m.Duration-5 {
 			start = 0
 		}
-		return p.load(ctx, &session{movie: m, pos: start, sub: sub, rate: 1, sync: p.app.sync()})
+		return p.load(ctx, &session{movie: m, pos: start, sub: sub, sound: p.app.sound(m), rate: 1, sync: p.app.sync()})
 	})
 }
 
@@ -300,17 +314,17 @@ func (p *player) load(ctx context.Context, x *session) error {
 	x.pos, x.width = x.movie.OnFrame(x.pos), p.app.width()
 	x.fx = p.app.effects()
 	x.token, x.base, x.file, x.live, x.good = hex.EncodeToString(b), x.pos, "", nil, 0
-	start := 0.0
-	if x.sync == 0 && (x.fx == 0 || x.movie.Channels <= 2) { // as prepared copies are
-		if prepared := media.PreparedPath(x.movie, p.app.preparedDir(), x.width); exists(prepared) {
+	start, src := 0.0, x.source()
+	if x.sync == 0 && (x.fx == 0 || src.Channels <= 2) { // as prepared copies are
+		if prepared := media.PreparedPath(src, p.app.preparedDir(), x.width); exists(prepared) {
 			x.file = prepared
-		} else if x.movie.Direct && x.movie.Width <= x.width {
-			x.file = x.movie.Path
+		} else if src.Direct && src.Width <= x.width {
+			x.file = src.Path
 		}
 	}
 	if x.file == "" && x.tries < 2 { // a plain stream is the way out if this fails
 		quick, cancel := context.WithTimeout(ctx, 15*time.Second)
-		l, err := media.NewLive(quick, x.movie.WithEffects(x.fx), x.sync, x.width, x.pos, p.app.liveDir(), false)
+		l, err := media.NewLive(quick, src, x.sync, x.width, x.pos, p.app.liveDir(), false)
 		cancel()
 		if err != nil {
 			log.Printf("sending a plain stream: %v", err)
@@ -334,7 +348,8 @@ func (p *player) load(ctx context.Context, x *session) error {
 	if x.whole() {
 		x.base, start = 0, x.pos
 	}
-	m := cast.Media{URL: fmt.Sprintf("http://%s/%s/movie.mp4", host, x.token), ContentType: "video/mp4", Title: x.movie.Title, Start: start}
+	m := cast.Media{URL: fmt.Sprintf("http://%s/%s/movie.mp4", host, x.token), ContentType: "video/mp4", Title: x.movie.Title, Start: start, Paused: x.paused, SubtitleScale: float64(p.app.subSize()) / 100}
+	x.subMS = 0
 	if x.sub >= 0 {
 		// Read them first: the TV gives up on subtitles that take long.
 		p.setBusy("Reading the subtitles")
@@ -343,6 +358,7 @@ func (p *player) load(ctx context.Context, x *session) error {
 		}
 		p.setBusy("Starting on the TV")
 		s := x.movie.Subs[x.sub]
+		x.subMS = p.app.subMS(x.movie, track(s))
 		m.Subtitles = []cast.Subtitle{{URL: fmt.Sprintf("http://%s/%s/%d.vtt", host, x.token, x.sub), Name: s.Label, Language: s.Language}}
 	}
 	p.mu.Lock()
@@ -395,6 +411,12 @@ func (p *player) change(busy string, f func(ctx context.Context, c *cast.Client,
 			return errors.New("nothing is playing")
 		}
 		next := *x
+		switch c.Status().State { // as it may have changed since the last look
+		case "PAUSED":
+			next.paused = true
+		case "PLAYING":
+			next.paused = false
+		}
 		p.mu.Unlock()
 		reload, err := f(ctx, c, &next)
 		if err != nil {
@@ -405,7 +427,7 @@ func (p *player) change(busy string, f func(ctx context.Context, c *cast.Client,
 		}
 		p.mu.Lock()
 		if p.sess == x {
-			x.rate, x.pos = next.rate, next.pos
+			x.rate, x.pos, x.paused = next.rate, next.pos, next.paused
 		}
 		p.mu.Unlock()
 		return nil
@@ -505,6 +527,9 @@ func (p *player) follow(c *cast.Client, x *session, refresh bool) {
 		p.mu.Unlock()
 		return
 	}
+	if !lost && (s.State == "PAUSED" || s.State == "PLAYING") {
+		x.paused = s.State == "PAUSED"
+	}
 	if !lost && s.State != "IDLE" && s.Time > 0 {
 		x.pos = min(x.base+s.Time, x.movie.Duration)
 		if s.State == "PLAYING" {
@@ -532,8 +557,8 @@ func (p *player) follow(c *cast.Client, x *session, refresh bool) {
 		p.mu.Unlock()
 		if n := p.app.next(x.movie); n != nil && !broken && s.IdleReason == "FINISHED" && p.app.goesOn() {
 			next := *x
-			next.turnTo(n)
-			next.auto = true
+			next.turnTo(n, p.app.soundAfter(x, n))
+			next.auto, next.paused = true, false
 			p.locked("Starting the next episode", func(ctx context.Context) error { return p.load(ctx, &next) })
 		}
 		return
@@ -644,7 +669,7 @@ func (p *player) serveTV(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("the TV fetched the %s subtitles", x.movie.Subs[i].Label)
 		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
-		w.Write(media.Shift(b, x.base))
+		w.Write(media.Shift(b, x.base-float64(x.subMS)/1000))
 		return
 	}
 	if name != "movie.mp4" {
@@ -686,7 +711,7 @@ func (p *player) serveTV(w http.ResponseWriter, r *http.Request) {
 	}
 	p.app.live.Add(1)
 	defer p.app.live.Add(-1)
-	if err := media.Convert(r.Context(), w, x.movie.WithEffects(x.fx), x.base, x.sync, x.width); err != nil {
+	if err := media.Convert(r.Context(), w, x.source(), x.base, x.sync, x.width); err != nil {
 		log.Print(err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -43,6 +44,12 @@ type settings struct {
 	StopEach bool               `json:"stopEach"` // do not go on to the next episode
 	SubLang  string             `json:"subLang"`  // of subtitles to look for, such as eng
 	FindSubs bool               `json:"findSubs"` // look for missing ones without being asked
+
+	SoundLang string         `json:"soundLang"` // to play when a movie has several sound tracks
+	Sounds    map[string]int `json:"sounds"`    // the stream that was chosen for a movie
+	SubMS     map[string]int `json:"subMs"`     // how much later to show a subtitle; see subKey
+	SubSize   int            `json:"subSize"`   // in percent; 0 is normal
+	PIN       *lock          `json:"pin"`       // what other devices have to know
 }
 
 // App holds the library and the player.
@@ -58,6 +65,8 @@ type App struct {
 	subs       *subsearch.Client
 	subOp      sync.Mutex                 // one search at a time
 	subHad     map[string]map[string]bool // what was found before; needs subOp
+	door       door
+	Args       []string // how to start the program again at login
 
 	mu       sync.Mutex
 	set      settings
@@ -102,6 +111,8 @@ func New() (*App, error) {
 		if err := json.Unmarshal(b, &a.set); err != nil {
 			return nil, fmt.Errorf("%s: %w", a.settingsPath(), err)
 		}
+	} else if !os.IsNotExist(err) { // going on without would also drop the PIN
+		return nil, err
 	}
 	if len(a.set.Folders) == 0 {
 		a.set.Folders = []string{filepath.Join(home, "Downloads"), filepath.Join(home, "Movies"), filepath.Join(home, "Desktop")}
@@ -191,7 +202,7 @@ func (s *settings) width() int {
 }
 
 // update changes the settings and saves them.
-func (a *App) update(f func(*settings)) {
+func (a *App) update(f func(*settings)) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f(&a.set)
@@ -199,11 +210,13 @@ func (a *App) update(f func(*settings)) {
 	tmp := a.settingsPath() + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		log.Print(err)
-		return
+		return err
 	}
-	if err := os.Rename(tmp, a.settingsPath()); err != nil {
+	err := os.Rename(tmp, a.settingsPath())
+	if err != nil {
 		log.Print(err)
 	}
+	return err
 }
 
 func (a *App) setProgress(id string, pos float64, seen bool) {
@@ -224,6 +237,58 @@ func (a *App) reached(m *media.Movie, pos float64) {
 	}
 	a.setProgress(m.ID, pos, seen)
 }
+
+// sound is the track of m to play: the one chosen for it, or else one in the
+// language that was chosen last, or else the first.
+func (s *settings) sound(m *media.Movie) int {
+	if want, ok := s.Sounds[m.ID]; ok {
+		if i := soundIndex(m, want); i >= 0 {
+			return i
+		}
+	}
+	if s.SoundLang != "" {
+		for i, t := range m.Sounds {
+			if !t.Extra && media.LanguageName(t.Language) == media.LanguageName(s.SoundLang) {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+func (a *App) sound(m *media.Movie) int { a.mu.Lock(); defer a.mu.Unlock(); return a.set.sound(m) }
+
+// soundIndex is the place of a stream in the sound tracks of m, or -1.
+func soundIndex(m *media.Movie, stream int) int {
+	for i, t := range m.Sounds {
+		if t.Stream == stream {
+			return i
+		}
+	}
+	return -1
+}
+
+// soundAfter is the track for the episode n when x was played before it: the
+// one chosen for n, or else one like that of x.
+func (s *settings) soundAfter(x *session, n *media.Movie) int {
+	if want, ok := s.Sounds[n.ID]; (!ok || soundIndex(n, want) < 0) && x.sound < len(x.movie.Sounds) {
+		for i, t := range n.Sounds {
+			if t.Label == x.movie.Sounds[x.sound].Label {
+				return i
+			}
+		}
+	}
+	return s.sound(n)
+}
+
+func (a *App) soundAfter(x *session, n *media.Movie) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.set.soundAfter(x, n)
+}
+
+// heard is m with the sound track that will be played.
+func (a *App) heard(m *media.Movie) *media.Movie { return m.WithSound(a.sound(m)) }
 
 // next is the episode after m, or nil.
 func (a *App) next(m *media.Movie) *media.Movie {
@@ -390,6 +455,7 @@ func (a *App) prepareLoop() {
 			continue
 		}
 		finished := make(chan struct{})
+		m = a.heard(m)
 		err := media.Prepare(ctx, m, a.preparedDir(), width, func(proc *os.Process) {
 			go a.holdWhileLive(proc, finished)
 		}, func(sec float64) {
@@ -490,8 +556,10 @@ func (a *App) unprepare(id string) error {
 	if s := a.player.state(); s.Movie == id {
 		return errors.New("stop the movie first")
 	}
-	if err := os.Remove(media.PreparedPath(m, a.preparedDir(), a.width())); err != nil && !os.IsNotExist(err) {
-		return err
+	for i := range max(len(m.Sounds), 1) {
+		if err := os.Remove(media.PreparedPath(m.WithSound(i), a.preparedDir(), a.width())); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
 }
@@ -507,6 +575,7 @@ type card struct {
 	Direct   bool    `json:"direct"` // plays as it is at the chosen quality
 	Prepared bool    `json:"prepared"`
 	Queued   bool    `json:"queued"`
+	Sound    int     `json:"sound"` // the stream that will be played
 }
 
 // Handler serves the page, its API and the movies for browsers.
@@ -537,7 +606,8 @@ func (a *App) Handler() http.Handler {
 		cards := []card{}
 		all := a.all()
 		for _, m := range all {
-			c := card{Movie: m, Folder: filepath.Base(filepath.Dir(m.Path)), Progress: a.set.Progress[m.ID], Watched: a.set.Watched[m.ID], Prepared: exists(media.PreparedPath(m, a.preparedDir(), a.set.width()))}
+			heard := m.WithSound(a.set.sound(m))
+			c := card{Movie: m, Folder: filepath.Base(filepath.Dir(m.Path)), Progress: a.set.Progress[m.ID], Watched: a.set.Watched[m.ID], Prepared: exists(media.PreparedPath(heard, a.preparedDir(), a.set.width()))}
 			c.Seen = a.set.Seen[m.ID]
 			if m.Episode != nil {
 				c.Show = m.Episode.ShowKey()
@@ -545,7 +615,10 @@ func (a *App) Handler() http.Handler {
 					c.Next = n.ID
 				}
 			}
-			c.Direct = m.Direct && m.Width <= a.set.width()
+			if len(m.Sounds) > 0 {
+				c.Sound = m.Sounds[heard.Sound].Stream
+			}
+			c.Direct = heard.Direct && m.Width <= a.set.width()
 			for _, q := range a.queue {
 				c.Queued = c.Queued || q == m.ID
 			}
@@ -559,8 +632,11 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		s := a.player.state()
 		a.mu.Lock()
-		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "effects": a.set.Effects, "full4K": a.set.Full4K, "goOn": !a.set.StopEach, "owner": onThisMac(r), "subLang": a.set.subLang(), "findSubs": a.set.FindSubs}
+		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "effects": a.set.Effects, "full4K": a.set.Full4K, "goOn": !a.set.StopEach, "owner": onThisMac(r), "subLang": a.set.subLang(), "findSubs": a.set.FindSubs, "subSize": a.set.subSize(), "pin": a.set.PIN != nil}
 		a.mu.Unlock()
+		if onThisMac(r) {
+			out["login"] = a.startsAtLogin()
+		}
 		reply(w, out, nil)
 	})
 	mux.HandleFunc("GET /api/downloads", func(w http.ResponseWriter, r *http.Request) {
@@ -574,7 +650,7 @@ func (a *App) Handler() http.Handler {
 		reply(w, cast.Discover(r.Context(), 2*time.Second), nil)
 	})
 	mux.HandleFunc("POST /api/{action}", a.action)
-	return guard(mux)
+	return guard(a.locked(mux))
 }
 
 var artGate = make(chan struct{}, 2)
@@ -599,6 +675,8 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		File   []byte  `json:"file"` // a .torrent file
 		// Convert the movie, as the browser could not play the file.
 		Convert bool `json:"convert"`
+		// TV applies a change to the movie on the TV as well.
+		TV bool `json:"tv"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&in); err != nil {
 		http.Error(w, "bad request", 400)
@@ -635,9 +713,15 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 	case "unwatch":
 		a.viewers.leave(in.ID, in.Value)
 	case "pause":
-		err = simple(func(ctx context.Context, c *cast.Client) error { return c.Pause(ctx) })
+		err = p.change("", func(ctx context.Context, c *cast.Client, x *session) (bool, error) {
+			x.paused = true
+			return false, c.Pause(ctx)
+		})
 	case "resume":
-		err = simple(func(ctx context.Context, c *cast.Client) error { return c.Play(ctx) })
+		err = p.change("", func(ctx context.Context, c *cast.Client, x *session) (bool, error) {
+			x.paused = false
+			return false, c.Play(ctx)
+		})
 	case "seek":
 		err = p.seek(in.Value)
 	case "next":
@@ -647,7 +731,8 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 				return false, errors.New("this is the last episode")
 			}
 			p.save()
-			x.turnTo(n)
+			x.turnTo(n, a.soundAfter(x, n))
+			x.paused = false
 			return true, nil
 		})
 	case "findsub":
@@ -676,7 +761,7 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		})
 	case "subtitle":
 		err = p.change("Changing subtitles", func(_ context.Context, _ *cast.Client, x *session) (bool, error) {
-			if m := a.movie(x.movie.ID); m != nil {
+			if m := a.movie(x.movie.ID); m != nil && m.Modified == x.movie.Modified {
 				x.movie = m // with the subtitles that were found since
 			}
 			if x.sub = subIndex(x.movie, in.Track); x.sub < 0 && in.Track != "" {
@@ -698,9 +783,74 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		a.update(func(s *settings) { s.Effects = int(in.Value) })
 		if p.state().Movie != "" {
 			err = p.change("Changing the effects", func(_ context.Context, _ *cast.Client, x *session) (bool, error) {
-				return x.movie.Channels > 2 && x.fx != a.effects(), nil
+				return x.source().Channels > 2 && x.fx != a.effects(), nil
 			})
 		}
+	case "sound":
+		m := a.movie(in.ID)
+		if m == nil {
+			err = errors.New("that movie is gone")
+			break
+		}
+		at := soundIndex(m, int(in.Value))
+		if at < 0 {
+			err = errors.New("no such sound track")
+			break
+		}
+		a.update(func(s *settings) {
+			if s.Sounds == nil {
+				s.Sounds = map[string]int{}
+			}
+			s.Sounds[m.ID] = m.Sounds[at].Stream
+			if t := m.Sounds[at]; !t.Extra && t.Language != "" && t.Language != "und" {
+				s.SoundLang = t.Language
+			}
+		})
+		if in.TV && p.state().Movie == m.ID {
+			err = p.change("Changing the sound track", func(_ context.Context, _ *cast.Client, x *session) (bool, error) {
+				// The file may have been replaced since this session began.
+				i := soundIndex(x.movie, int(in.Value))
+				if x.movie.ID != m.ID || i < 0 || x.sound == i {
+					return false, nil
+				}
+				x.sound = i
+				return true, nil
+			})
+		}
+	case "subtime":
+		m := a.movie(in.ID)
+		if m == nil || subIndex(m, in.Track) < 0 {
+			err = errors.New("no such subtitle")
+			break
+		}
+		ms := int(math.Round(min(max(in.Value, -30000), 30000)/250)) * 250
+		a.update(func(s *settings) {
+			if s.SubMS == nil {
+				s.SubMS = map[string]int{}
+			}
+			if s.SubMS[subKey(m, in.Track)] = ms; ms == 0 {
+				delete(s.SubMS, subKey(m, in.Track))
+			}
+		})
+		if s := p.state(); in.TV && s.Movie == m.ID && s.Sub == in.Track {
+			err = p.change("Moving the subtitles", func(_ context.Context, _ *cast.Client, x *session) (bool, error) {
+				return x.movie.ID == m.ID && x.sub >= 0 && track(x.movie.Subs[x.sub]) == in.Track && x.subMS != ms, nil
+			})
+		}
+	case "subsize":
+		n := int(in.Value)
+		if n != 75 && n != 100 && n != 130 && n != 160 { // what the page offers
+			err = errors.New("no such size for the subtitles")
+			break
+		}
+		a.update(func(s *settings) { s.SubSize = n })
+		if p.state().Sub != "" {
+			err = simple(func(ctx context.Context, c *cast.Client) error { return c.SubtitleScale(ctx, float64(n)/100) })
+		}
+	case "setpin":
+		err = a.setPIN(in.Pin)
+	case "login":
+		err = a.startAtLogin(in.Value != 0)
 	case "quality":
 		a.update(func(s *settings) { s.Full4K = in.Value > 1920 })
 		if p.state().Movie != "" {
@@ -810,8 +960,8 @@ func reply(w http.ResponseWriter, v any, err error) {
 }
 
 // ownerOnly are the actions for somebody at the Mac: its folders, the window
-// that opens on its screen, and its Real-Debrid account.
-var ownerOnly = map[string]bool{"addfolder": true, "removefolder": true, "debridconnect": true, "debriddisconnect": true}
+// that opens on its screen, its Real-Debrid account, and who may come in.
+var ownerOnly = map[string]bool{"addfolder": true, "removefolder": true, "debridconnect": true, "debriddisconnect": true, "setpin": true, "login": true}
 
 func onThisMac(r *http.Request) bool {
 	return address(r.RemoteAddr).IsLoopback()

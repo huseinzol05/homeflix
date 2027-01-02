@@ -22,16 +22,21 @@ You need a Mac, [Go](https://go.dev/dl/) and ffmpeg:
 
 The page opens at http://localhost:8484. It lists videos over 100 MB from Downloads, Movies and Desktop, and you can add folders. The Mac has to stay awake and on the TV's network while a movie plays; Homeflix keeps it from idling to sleep, but closing the lid still stops the movie.
 
+To start it when you log in, and again after a crash, switch that on in the settings window (press the name of the TV at the top right). It keeps the options that it runs with. macOS then asks whether Homeflix itself may read your folders and find devices on your network; allow both.
+
 ## How it plays
 
 - A file the TV can play (8-bit H.264 or HEVC in MP4, stereo) is sent as it is.
 - Anything else is converted while you watch. To the TV it looks like a finished file, so you can skip with the TV's own remote as well as on the page. A skip takes about a second.
 - Surround sound is mixed down to stereo and evened out, like the night mode of a TV: it is made for a cinema, where quiet and loud are much further apart than is pleasant at home. Voices and effects are evened out apart, so that effects do not sink when somebody speaks. The player has a setting for louder or quieter effects. Stereo is left as it is, and so is a file that a browser plays without conversion.
+- When a movie has several sound tracks, choose one in its window or in the player. Homeflix remembers it for the movie, and the language for other movies. Any but the first track means converting while you watch.
 - **Prepare for TV** converts the whole movie first, for a computer that is too slow to do it while you watch.
 
 Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with the same name next to it. Picture subtitles (PGS, VobSub) are not supported.
 
 When a movie has none in your language, **Find** in its window looks for them at [OpenSubtitles](https://www.opensubtitles.org), through the public [Stremio](https://www.stremio.com) services, without an account. It prefers those made for the same release and the same frame rate, and turns down those that do not run to the end of the movie. If they do not fit after all, **Find another** takes the next ones. Homeflix can also look for missing ones by itself; that is off until you switch it on. What it finds is kept with its settings, not next to your movies.
+
+Subtitles that are too early or too late can be moved, by up to 10 seconds, and made smaller or larger: under **More** in the player, or above the picture in the browser. Homeflix remembers the time for each subtitle.
 
 On the page, the space bar pauses, and the left and right arrows skip 10 seconds. Quick presses add up to one skip.
 
@@ -45,7 +50,7 @@ Only the Mac itself can open the page, unless you start Homeflix with:
 
     homeflix -host 0.0.0.0
 
-It then prints the addresses for your other devices. There is no password: everybody on your network can watch your movies, control the TV and start or delete downloads. Choosing folders and connecting Real-Debrid stay with the Mac. Computers on the internet are refused, but do not use this on a network you share with strangers.
+It then prints the addresses for your other devices. **Set a PIN for them** in the settings window (press the name of the TV at the top right), on the Mac itself. Each device has to type it once; after some wrong ones everybody has to wait. Without a PIN, everybody on your network can watch your movies, control the TV and start or delete downloads. The connection is not encrypted, so do not use a PIN that protects something else. Choosing folders and connecting Real-Debrid stay with the Mac. Computers on the internet are refused, but do not use this on a network you share with strangers.
 
 ## Your TV
 

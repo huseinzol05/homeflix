@@ -47,6 +47,8 @@ type webSub struct {
 	Index    int    `json:"index"`
 	Label    string `json:"label"`
 	Language string `json:"language"`
+	Track    string `json:"track"`
+	MS       int    `json:"ms"` // how much later it is shown
 }
 
 type webMovie struct {
@@ -58,6 +60,7 @@ type webMovie struct {
 // open gets m ready for a browser. With convert it is converted even when the
 // file looks like one that browsers play.
 func (v *viewers) open(ctx context.Context, m *media.Movie, start float64, convert bool) (*webMovie, error) {
+	m = v.app.heard(m)
 	x := &viewer{movie: m}
 	if !m.Web || convert {
 		v.op.Lock()
@@ -87,7 +90,7 @@ func (v *viewers) open(ctx context.Context, m *media.Movie, start float64, conve
 	slow := false
 	for i, s := range m.Subs {
 		if media.QuickVTT(m, s, v.app.cacheDir()) {
-			out.Subs = append(out.Subs, webSub{i, s.Label, s.Language})
+			out.Subs = append(out.Subs, webSub{i, s.Label, s.Language, track(s), v.app.subMS(m, track(s))})
 		} else {
 			slow = true
 		}
@@ -230,6 +233,9 @@ func (v *viewers) serve(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
+		}
+		if ms := v.app.subMS(x.movie, track(x.movie.Subs[i])); ms != 0 {
+			b = media.Shift(b, -float64(ms)/1000)
 		}
 		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 		w.Write(b)
