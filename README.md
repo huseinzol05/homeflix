@@ -26,7 +26,7 @@ The page opens at http://localhost:8484. It lists videos over 100 MB from Downlo
 
 - A file the TV can play (8-bit H.264 or HEVC in MP4, stereo) is sent as it is.
 - Anything else is converted while you watch. To the TV it looks like a finished file, so you can skip with the TV's own remote as well as on the page. A skip takes about a second.
-- Surround sound is mixed down to stereo and evened out, like the night mode of a TV: it is made for a cinema, where quiet and loud are much further apart than is pleasant at home. Voices and effects are evened out apart, so that effects do not sink when somebody speaks. Stereo is left as it is, and so is a file that a browser plays without conversion.
+- Surround sound is mixed down to stereo and evened out, like the night mode of a TV: it is made for a cinema, where quiet and loud are much further apart than is pleasant at home. Voices and effects are evened out apart, so that effects do not sink when somebody speaks. The player has a setting for louder or quieter effects. Stereo is left as it is, and so is a file that a browser plays without conversion.
 - **Prepare for TV** converts the whole movie first, for a computer that is too slow to do it while you watch.
 
 Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with the same name next to it. Picture subtitles (PGS, VobSub) are not supported.

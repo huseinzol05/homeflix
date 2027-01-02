@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"math"
 	"os/exec"
@@ -85,7 +86,7 @@ func TestEvenSound(t *testing.T) {
 	}
 	const tone = "if(between(t,2,4),0.25,0.01)*sin(2*PI*500*t)" // 28 dB apart
 	pcm := run(t, "-f", "lavfi", "-i", "aevalsrc='"+strings.ReplaceAll(strings.Repeat(tone+"|", 5)+tone, ",", "\\,")+"':c=5.1:s=48000:d=6",
-		"-af", "aresample=48000:async=1000:first_pts=0"+surround, "-f", "s16le", "-")
+		"-af", "aresample=48000:async=1000:first_pts=0"+fmt.Sprintf(surround, 30), "-f", "s16le", "-")
 	level := func(from, to float64) float64 {
 		sum, n := 0.0, 0
 		for i := int(from*48000) * 4; i < int(to*48000)*4; i += 4 {
@@ -113,7 +114,7 @@ func TestEffectsDoNotSink(t *testing.T) {
 	// middle from 2 to 4 s.
 	const effect, voice = "0.01*sin(2*PI*3000*t)", "if(between(t\\,2\\,4)\\,0.1\\,0)*sin(2*PI*300*t)"
 	pcm := run(t, "-f", "lavfi", "-i", "aevalsrc='"+effect+"|"+effect+"|"+voice+"|0|0|0':c=5.1:s=48000:d=5",
-		"-af", "aresample=48000:async=1000:first_pts=0"+surround+",highpass=f=2000:p=2,highpass=f=2000:p=2", "-f", "s16le", "-")
+		"-af", "aresample=48000:async=1000:first_pts=0"+fmt.Sprintf(surround, 30)+",highpass=f=2000:p=2,highpass=f=2000:p=2", "-f", "s16le", "-")
 	level := func(from, to float64) float64 {
 		sum, n := 0.0, 0
 		for i := int(from*48000) * 4; i < int(to*48000)*4; i += 4 {

@@ -41,6 +41,7 @@ type Movie struct {
 	HDR      bool       `json:"hdr"`
 	FPS      float64    `json:"fps"`
 	Channels int        `json:"-"`      // of the sound; 6 for 5.1
+	Effects  int        `json:"-"`      // dB to add to the effects of surround sound
 	Rate     string     `json:"-"`      // FPS as ffmpeg writes it, such as 24000/1001
 	Direct   bool       `json:"direct"` // the TV can play the file as it is
 	Web      bool       `json:"web"`    // and so can any browser
@@ -331,7 +332,7 @@ func bitRate(width int) int {
 // surround mixes 5.1 and the like down to stereo. Such sound is made for a
 // cinema, with effects far below and sometimes far above the voices. At home one
 // is always too loud or too quiet, so both are evened out and the effects end up
-// just below the voices. That happens apart, before they are mixed: together,
+// about as loud as the voices. That happens apart, before they are mixed: together,
 // the effects would sink each time somebody speaks. Every layout becomes 5.1
 // first, where a speaker that it does not have is silent.
 //
@@ -342,7 +343,7 @@ const surround = ":ochl=5.1:osf=fltp,asplit[voices][effects];" +
 	"[voices]pan=stereo|c0=0.707*FC|c1=0.707*FC," +
 	"acompressor=threshold=-36dB:ratio=2.5:attack=15:release=300:knee=6:detection=rms:link=maximum,volume=15dB[v];" +
 	"[effects]pan=stereo|c0=FL+BL+0.7*LFE|c1=FR+BR+0.7*LFE," +
-	"acompressor=threshold=-50dB:ratio=2.5:attack=30:release=800:knee=6:detection=rms:link=maximum,volume=26dB[e];" +
+	"acompressor=threshold=-50dB:ratio=2.5:attack=30:release=800:knee=6:detection=rms:link=maximum,volume=%ddB[e];" +
 	"[v][e]amix=inputs=2:normalize=0,alimiter=limit=0.9:level=0:attack=5:release=80:latency=1"
 
 func encode(m *Movie, start, sync float64, width int, in ...string) []string {
@@ -362,7 +363,7 @@ func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 	}
 	af := "aresample=48000:async=1000:first_pts=0"
 	if m.Channels > 2 {
-		af += surround
+		af += fmt.Sprintf(surround, 30+m.Effects)
 	}
 	if sync > 0 {
 		af += fmt.Sprintf(",adelay=%.3f:all=1", sync*1000)
@@ -374,11 +375,18 @@ func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 		"-af", af, "-c:a", "aac", "-ac", "2", "-b:a", "224k", "-max_muxing_queue_size", "4096")
 }
 
+// WithEffects is m with the effects of its surround sound louder by some dB.
+func (m *Movie) WithEffects(dB int) *Movie {
+	c := *m
+	c.Effects = dB
+	return &c
+}
+
 // PreparedPath is where the converted copy of m belongs.
 func PreparedPath(m *Movie, dir string, width int) string {
 	sound := ""
 	if m.Channels > 2 { // copies from before the sound was evened out do not count
-		sound = "-even"
+		sound = "-even2"
 	}
 	return filepath.Join(dir, fmt.Sprintf("%s-%d-%d%s.mp4", m.ID, m.Modified, min(width, m.Width), sound))
 }
@@ -414,8 +422,9 @@ func Prepare(ctx context.Context, m *Movie, dir string, width int, started func(
 		}
 		return fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	if old := strings.Replace(out, "-even.mp4", ".mp4", 1); old != out {
-		os.Remove(old)
+	if plain, ok := strings.CutSuffix(out, "-even2.mp4"); ok {
+		os.Remove(plain + ".mp4") // with the sound of earlier versions
+		os.Remove(plain + "-even.mp4")
 	}
 	return os.Rename(part, out)
 }

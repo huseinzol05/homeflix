@@ -67,7 +67,7 @@ func (v *viewers) open(ctx context.Context, m *media.Movie, start float64, conve
 		}
 		quick, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		l, err := media.NewLive(quick, m, 0, 1920, start, v.app.liveDir(), true)
+		l, err := media.NewLive(quick, m.WithEffects(v.app.effects()), 0, 1920, start, v.app.liveDir(), true)
 		if err != nil {
 			log.Printf("cannot convert %q for a browser: %v", m.Title, err)
 			return nil, errors.New("this movie could not be converted for the browser")

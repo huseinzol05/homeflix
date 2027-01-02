@@ -35,7 +35,8 @@ type settings struct {
 	Folders  []string           `json:"folders"`
 	TV       cast.Device        `json:"tv"`
 	SyncMS   int                `json:"syncMs"`
-	Full4K   bool               `json:"full4K"` // send 4K, which not every TV plays smoothly
+	Effects  int                `json:"effects"` // dB to add to the effects of surround sound
+	Full4K   bool               `json:"full4K"`  // send 4K, which not every TV plays smoothly
 	Progress map[string]float64 `json:"progress"`
 	Watched  map[string]int64   `json:"watched"`  // when each movie was last played
 	Seen     map[string]bool    `json:"seen"`     // played to the end
@@ -177,6 +178,8 @@ func (a *App) settingsPath() string { return filepath.Join(a.dir, "settings.json
 func (a *App) cacheDir() string     { return a.cache }
 func (a *App) tv() cast.Device      { a.mu.Lock(); defer a.mu.Unlock(); return a.set.TV }
 func (a *App) sync() int            { a.mu.Lock(); defer a.mu.Unlock(); return a.set.SyncMS }
+
+func (a *App) effects() int { a.mu.Lock(); defer a.mu.Unlock(); return a.set.Effects }
 
 func (a *App) width() int { a.mu.Lock(); defer a.mu.Unlock(); return a.set.width() }
 
@@ -556,7 +559,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		s := a.player.state()
 		a.mu.Lock()
-		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "full4K": a.set.Full4K, "goOn": !a.set.StopEach, "owner": onThisMac(r), "subLang": a.set.subLang(), "findSubs": a.set.FindSubs}
+		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "effects": a.set.Effects, "full4K": a.set.Full4K, "goOn": !a.set.StopEach, "owner": onThisMac(r), "subLang": a.set.subLang(), "findSubs": a.set.FindSubs}
 		a.mu.Unlock()
 		reply(w, out, nil)
 	})
@@ -686,6 +689,17 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		a.update(func(s *settings) { s.SyncMS = ms })
 		if p.state().Movie != "" {
 			err = p.change("Moving the sound", func(_ context.Context, _ *cast.Client, x *session) (bool, error) { x.sync = ms; return true, nil })
+		}
+	case "effects":
+		if in.Value != -4 && in.Value != 0 && in.Value != 3 && in.Value != 6 { // what the page offers
+			err = errors.New("no such setting for the effects")
+			break
+		}
+		a.update(func(s *settings) { s.Effects = int(in.Value) })
+		if p.state().Movie != "" {
+			err = p.change("Changing the effects", func(_ context.Context, _ *cast.Client, x *session) (bool, error) {
+				return x.movie.Channels > 2 && x.fx != a.effects(), nil
+			})
 		}
 	case "quality":
 		a.update(func(s *settings) { s.Full4K = in.Value > 1920 })

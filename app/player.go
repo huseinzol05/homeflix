@@ -31,6 +31,7 @@ type session struct {
 	base  float64     // where the stream starts in the movie
 	sub   int         // subtitle index, -1 for none
 	sync  int         // milliseconds the sound is moved
+	fx    int         // dB the effects are made louder
 	width int         // widest picture to send
 	rate  float64
 	pos   float64
@@ -297,9 +298,10 @@ func (p *player) load(ctx context.Context, x *session) error {
 	b := make([]byte, 12)
 	rand.Read(b)
 	x.pos, x.width = x.movie.OnFrame(x.pos), p.app.width()
+	x.fx = p.app.effects()
 	x.token, x.base, x.file, x.live, x.good = hex.EncodeToString(b), x.pos, "", nil, 0
 	start := 0.0
-	if x.sync == 0 {
+	if x.sync == 0 && (x.fx == 0 || x.movie.Channels <= 2) { // as prepared copies are
 		if prepared := media.PreparedPath(x.movie, p.app.preparedDir(), x.width); exists(prepared) {
 			x.file = prepared
 		} else if x.movie.Direct && x.movie.Width <= x.width {
@@ -308,7 +310,7 @@ func (p *player) load(ctx context.Context, x *session) error {
 	}
 	if x.file == "" && x.tries < 2 { // a plain stream is the way out if this fails
 		quick, cancel := context.WithTimeout(ctx, 15*time.Second)
-		l, err := media.NewLive(quick, x.movie, x.sync, x.width, x.pos, p.app.liveDir(), false)
+		l, err := media.NewLive(quick, x.movie.WithEffects(x.fx), x.sync, x.width, x.pos, p.app.liveDir(), false)
 		cancel()
 		if err != nil {
 			log.Printf("sending a plain stream: %v", err)
@@ -684,7 +686,7 @@ func (p *player) serveTV(w http.ResponseWriter, r *http.Request) {
 	}
 	p.app.live.Add(1)
 	defer p.app.live.Add(-1)
-	if err := media.Convert(r.Context(), w, x.movie, x.base, x.sync, x.width); err != nil {
+	if err := media.Convert(r.Context(), w, x.movie.WithEffects(x.fx), x.base, x.sync, x.width); err != nil {
 		log.Print(err)
 	}
 }

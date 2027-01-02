@@ -201,6 +201,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
     <select id="sub" aria-label="Subtitles"></select>
     <select id="rate" aria-label="Speed"><option value="0.5">0.5× speed</option><option value="0.75">0.75× speed</option><option value="1">Normal speed</option><option value="1.25">1.25× speed</option><option value="1.5">1.5× speed</option><option value="2">2× speed</option></select>
     <select id="sync" aria-label="Sound timing"></select>
+    <select id="fx" aria-label="Sound effects"><option value="-4">Quieter effects</option><option value="0">Normal effects</option><option value="3">Louder effects</option><option value="6">Loudest effects</option></select>
     <select id="quality" aria-label="Picture"><option value="1920">Smooth (1080p)</option><option value="3840">Full 4K</option></select>
     <label class="vol"><svg><use href="#i-vol"/></svg><input id="vol" type="range" min="0" max="100" aria-label="TV volume"></label>
   </div>
@@ -477,7 +478,7 @@ function hop(d){const p=st.player;if(!drag||hopFor!==p.movie){drag=true;hopFor=p
 function louder(d){volDrag=true;$('vol').value=+$('vol').value+d;clearTimeout(volT);volT=setTimeout(()=>post('volume',{value:$('vol').value/100}).finally(()=>volDrag=false),250)}
 $('next').onclick=()=>{clearTimeout(hopT);drag=false;return post('next').then(load)};$('toggle').onclick=()=>post(st.player.state==='PAUSED'?'resume':'pause');$('stop').onclick=()=>post('stop').then(load);
 $('vol').oninput=()=>volDrag=true;$('vol').onchange=()=>post('volume',{value:$('vol').value/100}).then(()=>volDrag=false);
-$('rate').onchange=()=>post('rate',{value:+$('rate').value});$('quality').onchange=()=>post('quality',{value:+$('quality').value}).then(load);$('sync').onchange=()=>post('sync',{value:+$('sync').value});
+$('rate').onchange=()=>post('rate',{value:+$('rate').value});$('quality').onchange=()=>post('quality',{value:+$('quality').value}).then(load);$('fx').onchange=()=>post('effects',{value:+$('fx').value});$('sync').onchange=()=>post('sync',{value:+$('sync').value});
 $('sub').onchange=()=>{const t=$('sub').value,m=find(st.player.movie);localStorage.setItem('sub',m.subs.find(s=>track(s)===t)?.label||'');post('subtitle',{track:t})};
 
 // Watching in this browser. The server forgets a movie that was paused for some
@@ -604,7 +605,7 @@ function drawNow(){
   if(!volDrag)$('vol').value=p.volume*100;
   const paused=p.state==='PAUSED';$('toggleicon').setAttribute('href',paused?'#i-play':'#i-pause');$('toggle').setAttribute('aria-label',paused?'Play':'Pause');
   const key=m.id+m.subs.map(track);if(subsOf!==key){subsOf=key;$('sub').innerHTML='<option value="">Subtitles off</option>'+m.subs.map(s=>`<option value="${esc(track(s))}">${esc(s.label)}</option>`).join('')}
-  for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync],['quality',st.full4K?3840:1920]])if($(id).value!==String(v))$(id).value=v;
+  for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync],['fx',st.effects],['quality',st.full4K?3840:1920]])if($(id).value!==String(v))$(id).value=v;
 }
 async function tick(){try{st=await get('/api/state');document.body.classList.toggle('guest',!st.owner);drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}
 async function load(){try{const l=await get('/api/library'),k=JSON.stringify(l);if(k!==lastLib){lastLib=k;lib=l;draw();if($('detail').open&&openShow){if(shows.get(openShow)?.now.id!==open)showShow(openShow,+$('season').value);else drawEpisodes()}if($('setup').open)drawDrive()}}catch{}}
