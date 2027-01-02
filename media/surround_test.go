@@ -1,0 +1,79 @@
+package media
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"math"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Surround sound is made louder on its way to stereo, without moving it.
+func TestSurround(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	const beep = `if(lt(mod(t\,3)\,0.1)\,0.16*sin(2*PI*1000*t)\,0)`
+	src := filepath.Join(t.TempDir(), "surround.mkv")
+	run(t, "-f", "lavfi", "-i", `color=black:s=320x180:r=24000/1001:d=13,drawbox=c=white:t=fill:enable='lt(mod(t\,3)\,0.1)'`,
+		"-f", "lavfi", "-i", "aevalsrc='"+strings.Repeat(beep+"|", 5)+beep+"':c=5.1:s=48000:d=13",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", src)
+	m, err := Probe(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Channels != 6 {
+		t.Fatalf("%d channels", m.Channels)
+	}
+	ctx := context.Background()
+	for _, ms := range []int{0, 200, -200} {
+		var out bytes.Buffer
+		if err := Convert(ctx, &out, m, m.OnFrame(1), ms, 320); err != nil {
+			t.Fatal(err)
+		}
+		if gap := beepAfterFlash(t, out.Bytes())*1000 - float64(ms); math.Abs(gap) > 25 {
+			t.Errorf("moved by %d ms: the sound is %.1f ms off", ms, gap)
+		}
+	}
+	l, err := NewLive(ctx, m, 0, 320, 0, t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	f := l.Open(ctx)
+	defer f.Close()
+	all, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gap := beepAfterFlash(t, all) * 1000; math.Abs(gap) > 50 {
+		t.Errorf("live: the sound is %.1f ms off", gap)
+	}
+	peak := func(channels int) (most int) {
+		c := *m
+		c.Channels = channels
+		cmd := exec.Command("ffmpeg", Args(&c, 0, 0, 320)...)
+		b, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := exec.Command("ffmpeg", "-nostdin", "-v", "error", "-i", "pipe:0", "-map", "0:a", "-f", "s16le", "-")
+		p.Stdin = bytes.NewReader(b)
+		pcm, err := p.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i+1 < len(pcm); i += 2 {
+			most = max(most, abs(int(int16(uint16(pcm[i])|uint16(pcm[i+1])<<8))))
+		}
+		return most
+	}
+	plain, loud := peak(2), peak(6)
+	t.Logf("loudest sample: %d, and %d before", loud, plain)
+	if float64(loud) < 1.8*float64(plain) || loud > 32000 {
+		t.Errorf("%d is not louder than %d, or distorts", loud, plain)
+	}
+}

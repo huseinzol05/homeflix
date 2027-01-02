@@ -40,6 +40,7 @@ type Movie struct {
 	Height   int        `json:"height"`
 	HDR      bool       `json:"hdr"`
 	FPS      float64    `json:"fps"`
+	Channels int        `json:"-"`      // of the sound; 6 for 5.1
 	Rate     string     `json:"-"`      // FPS as ffmpeg writes it, such as 24000/1001
 	Direct   bool       `json:"direct"` // the TV can play the file as it is
 	Web      bool       `json:"web"`    // and so can any browser
@@ -222,7 +223,7 @@ func (m *Movie) probe(ctx context.Context) error {
 			if audio {
 				continue
 			}
-			audio, aStart = true, start
+			audio, aStart, m.Channels = true, start, s.Channels
 			web = web && (s.Codec == "aac" || s.Codec == "mp3") // browsers mix surround sound down
 			direct = direct && (s.Codec == "aac" || s.Codec == "mp3") && s.Channels <= 2
 		case "subtitle":
@@ -327,6 +328,12 @@ func bitRate(width int) int {
 	return 4_000_000
 }
 
+// surround mixes 5.1 and the like down to stereo. ffmpeg would leave out the bass
+// channel, and the result is quiet: such sound is made for a cinema, where it is
+// played much louder, and at home the effects get lost. The limiter keeps loud
+// moments from distorting, and adds no delay.
+const surround = ":ochl=stereo:osf=fltp:lfe_mix_level=0.7:slev=1,volume=8dB,alimiter=limit=0.9:level=0:attack=5:release=80:latency=1"
+
 func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 	a := append([]string{}, in...)
 	if start > 0 {
@@ -343,6 +350,9 @@ func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 		vf = strings.TrimSuffix(vf, "format=yuv420p") + fmt.Sprintf("scale=%d:-2:flags=bicubic,format=yuv420p", width)
 	}
 	af := "aresample=48000:async=1000:first_pts=0"
+	if m.Channels > 2 {
+		af += surround
+	}
 	if sync > 0 {
 		af += fmt.Sprintf(",adelay=%.3f:all=1", sync*1000)
 	} else if sync < 0 {

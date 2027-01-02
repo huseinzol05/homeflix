@@ -26,6 +26,7 @@ The page opens at http://localhost:8484. It lists videos over 100 MB from Downlo
 
 - A file the TV can play (8-bit H.264 or HEVC in MP4, stereo) is sent as it is.
 - Anything else is converted while you watch. To the TV it looks like a finished file, so you can skip with the TV's own remote as well as on the page. A skip takes about a second.
+- Surround sound is mixed down to stereo, with the bass channel, and made 8 dB louder: it is made for a cinema, and effects would get lost at home. A limiter keeps loud moments from distorting. Copies that were prepared before keep their old sound.
 - **Prepare for TV** converts the whole movie first, for a computer that is too slow to do it while you watch.
 
 Subtitles come from the movie file or from an `.srt`, `.vtt` or `.ass` file with the same name next to it. Picture subtitles (PGS, VobSub) are not supported.
