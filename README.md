@@ -48,7 +48,7 @@ It then prints the addresses for your other devices. There is no password: every
 
 ## Your TV
 
-TVs on your network are found by themselves, and the only one is chosen for you. Homeflix remembers the TV by its own ID, so it finds it again when your router gives it another address.
+TVs on your network are found by themselves, and the only one is chosen for you. Homeflix remembers the TV by its own ID, so it finds it again when your router gives it another address. The Mac and the TV have to be on the same network: a second router or mesh system often makes one of its own.
 
 - **On or off:** the page shows next to the name of the TV whether it is on.
 - **Switching it on:** pressing play wakes a TV that is off, with Wake-on-LAN. This needs the Wi-Fi (MAC) address of the TV, which macOS does not let apps look up: type it once in the TV window at the top right. Waking over Wi-Fi also has to be allowed in the TV's settings.

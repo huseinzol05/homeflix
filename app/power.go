@@ -60,7 +60,7 @@ func (p *player) power() (pair bool, err error) {
 		off := p.tvPower == "off"
 		p.mu.Unlock()
 		c, err := p.connect(ctx, off)
-		if err != nil && !off { // it went off just now
+		if _, no := err.(errApart); err != nil && !off && !no { // it went off just now
 			off = true
 			c, err = p.connect(ctx, true)
 		}
@@ -137,7 +137,7 @@ func onOff(on bool) string {
 	return "off"
 }
 
-func (p *player) setPower(on bool) { p.mu.Lock(); p.tvPower = onOff(on); p.mu.Unlock() }
+func (p *player) setPower(on bool) { p.mu.Lock(); p.tvPower, p.apart = onOff(on), ""; p.mu.Unlock() }
 
 // watchPower keeps track of whether the TV is on, so that the page can show it.
 // It stays connected, as the TV then tells about a change by itself.
@@ -156,7 +156,7 @@ func (p *player) watchPower() {
 			c, err := net.DialTimeout("tcp", addr, 2*time.Second)
 			if err != nil {
 				if p.op.TryLock() { // a command may be switching it on
-					p.setPower(false)
+					p.missed()
 					p.op.Unlock()
 				}
 				continue
@@ -186,7 +186,7 @@ func (p *player) checkPower() {
 			p.setPower(!c.Status().Standby)
 			return
 		}
-		p.setPower(false)
+		p.missed()
 		c.Close()
 		p.mu.Lock()
 		p.client = nil
@@ -194,12 +194,14 @@ func (p *player) checkPower() {
 		return // knock again next time
 	}
 	c, err := p.dialTV(ctx)
-	if err == nil {
-		p.mu.Lock()
-		p.client = c
-		p.mu.Unlock()
+	if err != nil {
+		p.missed()
+		return
 	}
-	p.setPower(err == nil && !c.Status().Standby)
+	p.mu.Lock()
+	p.client = c
+	p.mu.Unlock()
+	p.setPower(!c.Status().Standby)
 }
 
 // endPairing gives up x, or with nil whatever pairing is going on.

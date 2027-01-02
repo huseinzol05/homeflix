@@ -90,6 +90,7 @@ type player struct {
 	lives  []*media.Live // not closed yet
 
 	tvPower string             // see PlayerState.Power
+	apart   string             // see PlayerState.Apart
 	pairing *androidtv.Pairing // waiting for the code
 	pairTV  cast.Device
 }
@@ -111,12 +112,13 @@ type PlayerState struct {
 	Online   bool    `json:"online"`
 	Power    string  `json:"power"` // of the TV: on, off, or "" when not known
 	TVApp    string  `json:"tvApp"`
+	Apart    string  `json:"apart"` // why the TV cannot be reached from this network
 }
 
 func (p *player) state() PlayerState {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := PlayerState{State: "IDLE", Busy: p.busy, Error: p.err, Note: p.note, Rate: 1, Power: p.tvPower}
+	s := PlayerState{State: "IDLE", Busy: p.busy, Error: p.err, Note: p.note, Rate: 1, Power: p.tvPower, Apart: p.apart}
 	if p.client != nil {
 		c := p.client.Status()
 		s.Online, s.Volume, s.TVApp = true, c.Volume, c.App
@@ -165,6 +167,19 @@ func (p *player) connect(ctx context.Context, wake bool) (*cast.Client, error) {
 	c, err := p.dialTV(ctx)
 	if err != nil && p.app.findTV(ctx) { // it has a new address
 		c, err = p.dialTV(ctx)
+	}
+	if why := p.app.apart(); err != nil && why != "" {
+		log.Printf("no answer from the TV: %v", err)
+		// Both may have moved to a new network while the TV slept.
+		if mac := p.app.tv().MAC; wake && mac != "" && cast.Wake(mac) == nil {
+			time.Sleep(5 * time.Second)
+			if p.app.findTV(ctx) {
+				c, err = p.dialTV(ctx)
+			}
+		}
+		if err != nil {
+			return nil, errApart(why)
+		}
 	}
 	if tv := p.app.tv(); err != nil && wake && tv.MAC != "" {
 		p.mu.Lock()

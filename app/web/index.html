@@ -447,7 +447,7 @@ async function setup(){
   $('wake').value=st?.tv.mac||'';$('wakeform').hidden=!st?.tv.addr;
   $('tvs').innerHTML='<li>Looking for TVs…</li>';
   try{const l=await get('/api/tvs');
-    $('tvs').innerHTML=l.map((t,i)=>`<li><span>${esc(t.name)}</span><button data-i="${i}">${t.addr===st?.tv.addr?'In use':'Use this TV'}</button></li>`).join('')||'<li>No TV found. Turn it on and check that it is on the same network.</li>';
+    $('tvs').innerHTML=l.map((t,i)=>`<li><span>${esc(t.name)}</span><button data-i="${i}">${t.addr===st?.tv.addr?'In use':'Use this TV'}</button></li>`).join('')||`<li>${st?.player.apart?esc(st.player.apart[0].toUpperCase()+st.player.apart.slice(1))+'.':'No TV found. Turn it on and check that it is on the same network.'}</li>`;
     $('tvs').onclick=async e=>{const t=l[e.target.dataset.i];if(t&&await post('tv',t))$('setup').close()};
   }catch(e){toast(e.message)}
 }
