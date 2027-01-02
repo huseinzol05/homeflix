@@ -42,6 +42,7 @@ type Movie struct {
 	FPS      float64    `json:"fps"`
 	Rate     string     `json:"-"`      // FPS as ffmpeg writes it, such as 24000/1001
 	Direct   bool       `json:"direct"` // the TV can play the file as it is
+	Web      bool       `json:"web"`    // and so can any browser
 	Subs     []Subtitle `json:"subs"`
 	Remote   bool       `json:"remote"` // in a cloud folder, so reading all of it is slow
 }
@@ -194,6 +195,7 @@ func (m *Movie) probe(ctx context.Context) error {
 	m.SetName()
 	m.Duration, _ = strconv.ParseFloat(p.Format.Duration, 64)
 	video, audio, direct := false, false, strings.Contains(p.Format.Name, "mp4")
+	web := direct // the two do not depend on each other below: either track can come first
 	var vStart, aStart float64
 	for _, s := range p.Streams {
 		start, _ := strconv.ParseFloat(s.StartTime, 64)
@@ -212,12 +214,16 @@ func (m *Movie) probe(ctx context.Context) error {
 			}
 			m.HDR = s.Transfer == "smpte2084" || s.Transfer == "arib-std-b67"
 			// Tested on the Philips TV: 8-bit H.264 and HEVC play, 10-bit HEVC does not.
-			direct = direct && (s.Codec == "h264" && s.Level <= 51 || s.Codec == "hevc") && (s.PixFmt == "yuv420p" || s.PixFmt == "yuvj420p")
+			plain := s.PixFmt == "yuv420p" || s.PixFmt == "yuvj420p"
+			h264 := s.Codec == "h264" && s.Level <= 51
+			direct = direct && plain && (h264 || s.Codec == "hevc")
+			web = web && plain && h264
 		case "audio":
 			if audio {
 				continue
 			}
 			audio, aStart = true, start
+			web = web && (s.Codec == "aac" || s.Codec == "mp3") // browsers mix surround sound down
 			direct = direct && (s.Codec == "aac" || s.Codec == "mp3") && s.Channels <= 2
 		case "subtitle":
 			switch s.Codec {
@@ -235,9 +241,9 @@ func (m *Movie) probe(ctx context.Context) error {
 	}
 	// Players differ in how they honour late-starting tracks; converting evens them out.
 	if d := vStart - aStart; audio && (d > 0.02 || d < -0.02) {
-		direct = false
+		direct, web = false, false
 	}
-	m.Direct = direct
+	m.Direct, m.Web = direct, web
 	return nil
 }
 

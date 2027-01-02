@@ -290,7 +290,7 @@ func (p *player) load(ctx context.Context, x *session) error {
 	}
 	if x.file == "" && x.tries < 2 { // a plain stream is the way out if this fails
 		quick, cancel := context.WithTimeout(ctx, 15*time.Second)
-		l, err := media.NewLive(quick, x.movie, x.sync, x.width, x.pos, p.app.liveDir())
+		l, err := media.NewLive(quick, x.movie, x.sync, x.width, x.pos, p.app.liveDir(), false)
 		cancel()
 		if err != nil {
 			log.Printf("sending a plain stream: %v", err)
@@ -423,13 +423,9 @@ func (p *player) save() {
 		p.mu.Unlock()
 		return
 	}
-	id, pos, total := x.movie.ID, x.pos, x.movie.Duration
+	m, pos := x.movie, x.pos
 	p.mu.Unlock()
-	seen := pos > total*0.96
-	if seen {
-		pos = 0
-	}
-	p.app.setProgress(id, pos, seen)
+	p.app.reached(m, pos)
 }
 
 // watch follows the TV: it keeps the position, restarts a broken stream and
@@ -441,7 +437,7 @@ func (p *player) watch() {
 		p.mu.Lock()
 		c, x := p.client, p.sess
 		p.mu.Unlock()
-		if on := x != nil; on != (awake != nil) {
+		if on := x != nil || p.app.viewers.any(); on != (awake != nil) {
 			if on {
 				awake = exec.Command("caffeinate", "-i", "-w", strconv.Itoa(os.Getpid()))
 				if awake.Start() != nil {

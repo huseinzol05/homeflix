@@ -1,6 +1,7 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -26,6 +27,7 @@ type Live struct {
 	m            *Movie
 	syncMS       int
 	width        int
+	browser      bool // H.264, which all browsers play, and not HEVC
 	dir          string
 	frames       int // in each piece
 	count        int // of pieces
@@ -36,6 +38,7 @@ type Live struct {
 	mu           sync.Mutex
 	change       *sync.Cond
 	head         []byte
+	init         int     // how much of head comes before the index
 	video, audio float64 // time scales
 	have         map[int]int64
 	runs         []*liveRun
@@ -68,8 +71,9 @@ const (
 )
 
 // NewLive prepares a movie to be read from start, in seconds. Its pieces are
-// kept in a new folder below dir until Close.
-func NewLive(ctx context.Context, m *Movie, syncMS, width int, start float64, dir string) (*Live, error) {
+// kept in a new folder below dir until Close. browser makes it H.264, which all
+// browsers play.
+func NewLive(ctx context.Context, m *Movie, syncMS, width int, start float64, dir string, browser bool) (*Live, error) {
 	if m.FPS < 5 || m.FPS > 120 || m.Duration < 1 {
 		return nil, errors.New("the frame rate is not known")
 	}
@@ -80,7 +84,7 @@ func NewLive(ctx context.Context, m *Movie, syncMS, width int, start float64, di
 	if err != nil {
 		return nil, err
 	}
-	l := &Live{m: m, syncMS: syncMS, width: width, dir: dir, frames: 48, have: map[int]int64{}}
+	l := &Live{m: m, syncMS: syncMS, width: width, browser: browser, dir: dir, frames: 48, have: map[int]int64{}}
 	if m.FPS > 31 {
 		l.frames = 120
 	}
@@ -133,6 +137,14 @@ func (l *Live) args(k int, rate int) []string {
 		case "-b:v":
 			if rate > 0 {
 				a[i+1] = fmt.Sprint(rate)
+			}
+		case "-c:v":
+			if l.browser {
+				a[i+1] = "h264_videotoolbox"
+			}
+		case "-tag:v":
+			if l.browser {
+				a[i+1] = "avc1"
 			}
 		}
 	}
@@ -390,7 +402,7 @@ func (l *Live) header(b []byte, moov int) {
 		x = index(2, l.audio, 0)
 	}
 	x = append(index(1, l.video, len(x)), x...)
-	l.head = append(b, x...)
+	l.init, l.head = len(b), append(b, x...)
 	l.change.Broadcast()
 }
 
@@ -473,6 +485,36 @@ func (l *Live) place(moof []byte, k, piece int, more float64) (frames int) {
 		be.PutUint64(tfdt[4:], uint64(max(at, 0)))
 	})
 	return frames
+}
+
+// Playlist lists the pieces for Apple's player, which does not start a file like
+// this one but plays the same pieces as HLS.
+func (l *Live) Playlist() []byte {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:%d\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"init.mp4\"\n", int(math.Ceil(l.length())))
+	for k := range l.count {
+		fmt.Fprintf(&b, "#EXTINF:%.6f,\n%d.m4s\n", min(l.length(), max(l.m.Duration-float64(k)*l.length(), 0.001)), k)
+	}
+	b.WriteString("#EXT-X-ENDLIST\n")
+	return b.Bytes()
+}
+
+// Init is the header that goes before the pieces of the playlist.
+func (l *Live) Init() []byte { return l.head[:l.init] }
+
+// Piece returns one piece of the playlist, once it is converted.
+func (l *Live) Piece(ctx context.Context, k int) ([]byte, error) {
+	if k < 0 || k >= l.count {
+		return nil, errors.New("no such piece")
+	}
+	f, size, err := l.wait(ctx, k)
+	if err != nil || f == nil { // without a file the picture was over before
+		return nil, err
+	}
+	defer f.Close()
+	b := make([]byte, size)
+	_, err = io.ReadFull(f, b)
+	return b, err
 }
 
 // Open returns the movie as a file. Reading waits until the part is converted.

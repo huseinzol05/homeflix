@@ -9,27 +9,56 @@ import (
 	"github.com/huseinzol05/homeflix/media"
 )
 
-func TestLocalOnly(t *testing.T) {
-	h := local(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+func TestGuard(t *testing.T) {
+	h := guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	if bonjour() == "" {
+		t.Skip("this computer has no Bonjour name")
+	}
+	const here, phone = "127.0.0.1:5000", "192.168.1.7:5000"
 	for _, c := range []struct {
-		method, host, origin, ctype string
-		want                        int
+		from, method, host, origin, ctype string
+		want                              int
 	}{
-		{"GET", "localhost:8484", "", "", 200},
-		{"GET", "evil.example:8484", "", "", 403}, // DNS rebinding
-		{"POST", "localhost:8484", "http://localhost:8484", "application/json", 200},
-		{"POST", "localhost:8484", "http://evil.example", "application/json", 403},
-		{"POST", "localhost:8484", "", "application/json", 403},
-		{"POST", "localhost:8484", "http://localhost:8484", "text/plain", 403},
+		{here, "GET", "localhost:8484", "", "", 200},
+		{here, "GET", "evil.example:8484", "", "", 403}, // DNS rebinding
+		{here, "POST", "localhost:8484", "http://localhost:8484", "application/json", 200},
+		{here, "POST", "localhost:8484", "http://evil.example", "application/json", 403},
+		{here, "POST", "localhost:8484", "", "application/json", 403},
+		{here, "POST", "localhost:8484", "http://localhost:8484", "text/plain", 403},
+		{phone, "GET", "192.168.1.5:8484", "", "", 200},
+		{phone, "GET", strings.ToUpper(bonjour()) + ":8484", "", "", 200},
+		{phone, "GET", "other.local:8484", "", "", 403},
+		{"[fe80::1%en0]:5000", "GET", "192.168.1.5:8484", "", "", 200},
+		{phone, "GET", "evil.example:8484", "", "", 403},
+		{phone, "POST", "192.168.1.5:8484", "http://192.168.1.5:8484", "application/json", 200},
+		{phone, "POST", "192.168.1.5:8484", "http://evil.example", "application/json", 403},
+		{"100.101.102.103:5000", "GET", "100.64.0.9:8484", "", "", 200}, // Tailscale
+		{"203.0.113.9:5000", "GET", "192.168.1.5:8484", "", "", 403},    // the internet
 	} {
 		r := httptest.NewRequest(c.method, "/", strings.NewReader("{}"))
-		r.Host = c.host
+		r.RemoteAddr, r.Host = c.from, c.host
 		r.Header.Set("Origin", c.origin)
 		r.Header.Set("Content-Type", c.ctype)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != c.want {
 			t.Errorf("%+v: got %d", c, w.Code)
+		}
+	}
+}
+
+func TestOwnerOnly(t *testing.T) {
+	a := &App{}
+	for from, want := range map[string]int{"127.0.0.1:5000": 400, "192.168.1.7:5000": 403} {
+		r := httptest.NewRequest("POST", "/api/removefolder", strings.NewReader("{}"))
+		r.RemoteAddr = from
+		r.SetPathValue("action", "removefolder")
+		if want == 400 { // stops before it changes anything
+			r.Body = http.NoBody
+		}
+		w := httptest.NewRecorder()
+		if a.action(w, r); w.Code != want {
+			t.Errorf("from %s: got %d, not %d", from, w.Code, want)
 		}
 	}
 }

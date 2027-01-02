@@ -49,7 +49,8 @@ section h2{font-size:21px;padding:0 var(--gut);margin-bottom:10px}
 
 .eps{margin-top:22px}.eps .head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
 .eps .pick{width:auto;min-width:170px;margin:0;font-weight:700}
-.ep{display:grid;grid-template-columns:28px 148px 1fr;gap:16px;align-items:center;width:100%;padding:14px 10px;text-align:left;border-bottom:1px solid var(--line);border-radius:4px}
+.eprow{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}.eprow .here{flex:none;width:48px;padding:0;justify-content:center}
+.ep{display:grid;grid-template-columns:28px 148px 1fr;gap:16px;align-items:center;width:100%;padding:14px 10px;text-align:left;border-radius:4px}
 .ep:hover,.ep.on{background:#2c2c2c}.ep>b{font-size:20px;color:var(--dim);text-align:center}
 .ep .still{display:block;position:relative;aspect-ratio:16/9;background:#333;border-radius:4px;overflow:hidden}.ep img{display:block;width:100%;height:100%;object-fit:cover}
 .ep .still .bar{position:absolute;inset:auto 0 0}.ep strong{display:block}.ep small{color:var(--dim);font-size:14px}
@@ -87,6 +88,11 @@ select{display:none}
 body.drop::after{content:"Drop the torrent file to download it";position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:#000c;font-size:28px;font-weight:700}
 .list{list-style:none;padding:0;margin:8px 0 0}.list li{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;padding:4px 0}
 
+#watch{width:100vw;max-width:none;height:100vh;height:100dvh;max-height:none;border-radius:0;background:#000;overflow:hidden}#watch[open]{display:flex;flex-direction:column}
+#watch video{flex:1;min-height:0;width:100%;background:#000;outline:none}
+.wbar{display:flex;align-items:center;gap:12px;padding:8px 12px}.wbar strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbar button{display:grid;place-items:center;min-width:44px}.wbar .btn{height:44px}
+.guest :is(#addfolder,#emptyadd,#rdb,[data-f]){display:none}
+
 #now{position:fixed;inset:auto 0 0;z-index:6;background:#181818;border-top:1px solid var(--line);padding:8px var(--gut) 12px}
 #now .line{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;font-variant-numeric:tabular-nums;font-size:14px}
 input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
@@ -113,6 +119,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
 <symbol id="i-vol" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm12-1v8a5 5 0 0 0 0-8"/></symbol>
 <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 17.4 2.8 8.2l1.9-1.9 7.3 7.3 7.3-7.3 1.9 1.9z"/></symbol>
 <symbol id="i-get" viewBox="0 0 24 24"><path d="M11 3h2v9.6l3.8-3.8 1.4 1.4L12 16.4l-6.2-6.2 1.4-1.4 3.8 3.8zM4 18h16v2H4z"/></symbol>
+<symbol id="i-here" viewBox="0 0 24 24"><path d="M4 4h16v12H4zm2 2v8h12V6zM1 18h22v2H1zM10 7.2v5.6l4.6-2.8z"/></symbol>
 <symbol id="i-tv" viewBox="0 0 24 24"><path d="M2 4h20v13H2zm2 2v9h16V6zm3 13h10v2H7z"/></symbol>
 </svg>
 
@@ -128,6 +135,7 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
   <div id="hero" hidden><div>
     <h1 id="htitle"></h1><div class="meta" id="hmeta"></div>
     <div class="row-btn"><button class="btn main" id="hplay"><svg><use href="#i-play"/></svg><span id="hplaytext">Play on TV</span></button>
+    <button class="btn" id="hhere"><svg><use href="#i-here"/></svg>Watch here</button>
     <button class="btn" id="hinfo"><svg><use href="#i-info"/></svg>More info</button></div>
   </div></div>
   <div class="empty" id="empty" hidden><h1 id="emptyh">Looking for movies</h1><p id="emptyp"></p><button class="btn main" id="emptyadd">Add a folder</button></div>
@@ -138,12 +146,17 @@ input[type=range]{width:100%;height:28px;accent-color:var(--red);cursor:pointer}
   <div class="cover" id="dcover"><h2 id="dtitle"></h2><button class="close" data-close aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
   <div class="body">
     <div class="meta" id="dmeta"></div>
-    <div class="row-btn"><button class="btn main" id="dplay"><svg><use href="#i-play"/></svg><span id="dplaytext"></span></button><button class="btn" id="drestart">Play from the start</button></div>
+    <div class="row-btn"><button class="btn main" id="dplay"><svg><use href="#i-play"/></svg><span id="dplaytext"></span></button><button class="btn" id="dhere"><svg><use href="#i-here"/></svg><span id="dheretext">Watch here</span></button><button class="btn" id="drestart">Play on TV from the start</button></div>
     <div><label class="f">Subtitles</label><select id="dsub" aria-label="Subtitles"></select></div>
     <div class="eps" id="eps" hidden><div class="head"><select id="season" aria-label="Season"></select><button class="switch" id="goon" role="switch"><i></i>Play the next episode by itself</button></div><div id="eplist"></div></div>
     <div class="box"><p><strong id="preph"></strong><span id="prepp"></span></p><button class="btn" id="prepb"></button></div>
     <p class="path" id="dpath"></p>
   </div>
+</dialog>
+
+<dialog id="watch" aria-labelledby="wtitle">
+  <div class="wbar"><button id="wclose" aria-label="Stop watching"><svg><use href="#i-x"/></svg></button><strong id="wtitle"></strong><button class="btn" id="wnext" hidden>Next episode</button></div>
+  <video id="video" controls playsinline tabindex="0"></video>
 </dialog>
 
 <dialog id="setup" aria-labelledby="stitle">
@@ -256,7 +269,7 @@ function draw(){
   if(star&&!q){
     const m=star.show?star.now:star;
     $('hero').style.backgroundImage=art(m);$('htitle').textContent=star.title;$('hmeta').innerHTML=star.show?showMeta(star):meta(star);
-    $('hplaytext').textContent=playText(star)+' on TV';$('hplay').onclick=()=>play(m,m.progress>30?m.progress:0);$('hinfo').onclick=()=>star.show?showShow(star.show):show(star.id);
+    $('hplaytext').textContent=playText(star)+' on TV';$('hplay').onclick=()=>play(m,m.progress>30?m.progress:0);$('hhere').onclick=()=>watch(m,m.progress>30?m.progress:0);$('hinfo').onclick=()=>star.show?showShow(star.show):show(star.id);
   }
   let h='';
   if(q){
@@ -289,23 +302,24 @@ const inSeason=()=>shows.get(openShow)?.eps.filter(e=>e.episode.season===+$('sea
 function drawEpisodes(){
   const now=shows.get(openShow)?.now;
   $('eplist').innerHTML=inSeason().map(m=>{const e=m.episode,left=m.progress>30,state=m.seen&&!left?'Watched':left?'Stopped at '+clock(m.progress):'';
-    return `<button class="ep${m===now?' on':''}" data-id="${m.id}"><b>${e.number}</b><span class="still"><img loading="lazy" alt="" src="/art/${m.id}?v=${m.modified}">${left||m.seen?`<span class="bar"><i style="width:${left?100*m.progress/m.duration:100}%"></i></span>`:''}</span><span><strong>${esc(e.title||'Episode '+e.number)}${e.last?` (${e.number}–${e.last})`:''}</strong><small>${[length(m.duration),state,m.prepared?'Prepared':m.queued?'Waiting to be prepared':''].filter(Boolean).join(' · ')}</small></span></button>`}).join('');
+    return `<div class="eprow"><button class="ep${m===now?' on':''}" data-id="${m.id}"><b>${e.number}</b><span class="still"><img loading="lazy" alt="" src="/art/${m.id}?v=${m.modified}">${left||m.seen?`<span class="bar"><i style="width:${left?100*m.progress/m.duration:100}%"></i></span>`:''}</span><span><strong>${esc(e.title||'Episode '+e.number)}${e.last?` (${e.number}–${e.last})`:''}</strong><small>${[length(m.duration),state,m.prepared?'Prepared':m.queued?'Waiting to be prepared':''].filter(Boolean).join(' · ')}</small></span></button><button class="btn here" data-here="${m.id}" title="Watch here" aria-label="Watch episode ${e.number} here"><svg><use href="#i-here"/></svg></button></div>`}).join('');
   drawPrep();
 }
 $('season').onchange=drawEpisodes;
-$('eplist').onclick=e=>{const b=e.target.closest('.ep'),m=b&&find(b.dataset.id);if(!m)return;const i=+$('dsub').value,l=i<0?'':find(open).subs[i].label;localStorage.setItem('sub',l);play(m,m.progress>30?m.progress:0)};
+$('eplist').onclick=e=>{const b=e.target.closest('.ep,.here'),m=b&&find(b.dataset.here||b.dataset.id);if(!m)return;const i=+$('dsub').value,l=i<0?'':find(open).subs[i].label;localStorage.setItem('sub',l);(b.dataset.here?watch:play)(m,m.progress>30?m.progress:0)};
 $('goon').onclick=()=>post('goon',{value:st.goOn?0:1});
 function show(id){
   const m=find(id);if(!m)return;open=id;openShow=null;$('eps').hidden=true;
   $('dcover').style.backgroundImage=art(m);$('dtitle').textContent=m.title;$('dmeta').innerHTML=meta(m);$('dpath').textContent=m.path;
   const going=m.progress>30;
-  $('dplaytext').textContent=going?'Resume at '+clock(m.progress):'Play on TV';$('drestart').hidden=!going;
+  $('dplaytext').textContent=going?'Resume at '+clock(m.progress):'Play on TV';$('drestart').hidden=!going;$('dheretext').textContent=going?'Resume here':'Watch here';
   $('dsub').innerHTML='<option value="-1">Off</option>'+m.subs.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join('');
   $('dsub').value=m.subs.findIndex(s=>s.label===pref());$('dsub').disabled=!m.subs.length;if($('dsub').selectedIndex<0)$('dsub').value='-1';
   drawPrep();if(!$('detail').open)$('detail').showModal();
 }
 const chosen=()=>{const m=find(open),i=+$('dsub').value;localStorage.setItem('sub',i<0?'':m.subs[i].label);return i};
 $('dplay').onclick=()=>{const m=find(open);play(m,m.progress>30?m.progress:0,chosen())};
+$('dhere').onclick=()=>{const m=find(open);chosen();watch(m,m.progress>30?m.progress:0)};
 $('drestart').onclick=()=>play(find(open),0,chosen());
 function drawPrep(){
   if(openShow)return drawPrepSeason();
@@ -328,7 +342,7 @@ function drawPrepSeason(){
   b.textContent='Prepare this season';b.onclick=async()=>{for(const m of todo)if(!await post('prepare',{id:m.id}))break;load()};
 }
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
-for(const d of document.querySelectorAll('dialog'))d.onclick=e=>{if(e.target===d)d.close()};
+for(const d of document.querySelectorAll('dialog'))if(d.id!=='watch')d.onclick=e=>{if(e.target===d)d.close()};
 
 function drawDrive(){
   const n=lib.movies.filter(m=>m.remote).length;
@@ -418,6 +432,72 @@ $('vol').oninput=()=>volDrag=true;$('vol').onchange=()=>post('volume',{value:$('
 $('rate').onchange=()=>post('rate',{value:+$('rate').value});$('quality').onchange=()=>post('quality',{value:+$('quality').value}).then(load);$('sync').onchange=()=>post('sync',{value:+$('sync').value});
 $('sub').onchange=()=>{const i=+$('sub').value,m=find(st.player.movie);localStorage.setItem('sub',i<0?'':m.subs[i].label);post('subtitle',{sub:i})};
 
+// Watching in this browser. The server forgets a movie that was paused for some
+// minutes; it is then opened again at the same place.
+let here=null,left=Promise.resolve();
+const video=$('video');
+const tell=(a,x,value)=>fetch('/api/'+a,{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({id:x.key,value})});
+function watch(m,start){
+  if($('detail').open)$('detail').close();
+  drop();
+  here={m,at:start>m.duration-5?0:start,sub:pref(),key:'',ready:false,play:true,tries:0,convert:false};
+  $('wtitle').textContent=m.title;$('wnext').hidden=!m.next;
+  if(!$('watch').open)$('watch').showModal();
+  video.focus();connect(here);
+}
+// captions shows the chosen subtitle only: browsers also pick one by themselves.
+function captions(x){const l=[...video.textTracks],on=l.find(t=>t.label===x.sub);for(const t of l){const m=t===on?'showing':'disabled';if(t.mode!==m)t.mode=m}}
+async function connect(x){
+  x.key='';x.ready=x.settled=false;
+  await left; // the last movie makes room for this one
+  if(here!==x)return;
+  const r=await post('watch',{id:x.m.id,start:x.at,convert:x.convert});
+  if(here!==x){if(r)tell('unwatch',r,-1);return}
+  if(!r){$('watch').close();return}
+  x.key=r.key;
+  video.replaceChildren(...r.subs.map(s=>{const t=document.createElement('track');t.kind='subtitles';t.label=s.label;t.srclang=s.language||'und';t.src=`/watch/${r.key}/${s.index}.vtt`;return t}));
+  captions(x);
+  video.src=`/watch/${r.key}/movie.${r.hls&&/Apple/.test(navigator.vendor)?'m3u8':'mp4'}`;
+  if(x.play)video.play().catch(()=>{}); // without a click the browser may want one
+}
+function again(x){
+  if(here!==x||!x.key)return;
+  if(x.tries++>2){$('watch').close();toast('This browser could not play '+x.m.title);return}
+  left=tell('unwatch',x,x.ready?x.at:-1).catch(()=>{});connect(x);
+}
+// drop leaves the movie, and keeps the place.
+function drop(){
+  const x=here;here=null;if(!x)return;
+  if(x.key)(left=tell('unwatch',x,x.ready?x.at:-1).catch(()=>{})).then(load);
+  video.removeAttribute('src');video.replaceChildren();video.load();
+}
+async function beat(){
+  const x=here;if(!x?.ready)return;const key=x.key;
+  try{const r=await tell('watching',x,x.at);if(!r.ok&&here===x&&x.key===key)again(x)}catch{}
+}
+setInterval(()=>{if(here?.ready&&!video.paused)beat()},10000);
+video.onloadedmetadata=()=>{const x=here;if(!x)return;if(x.at>0)video.currentTime=x.at;x.ready=true};
+video.oncanplay=()=>{const x=here;if(x?.ready&&!x.settled){captions(x);setTimeout(()=>x.settled=true)}};
+video.ontimeupdate=video.onseeking=()=>{if(here?.ready)here.at=video.currentTime};
+video.onplay=()=>{if(here){here.play=true;beat()}};
+video.onpause=()=>{if(here?.ready&&!video.error){here.play=false;beat()}};
+video.onplaying=()=>{const x=here,at=x?.at;setTimeout(()=>{if(x&&here===x&&x.at>at+15)x.tries=0},30000)};
+video.onerror=()=>{const x=here;if(!x||!video.error)return;if(x.ready&&x.at>x.m.duration-4)return video.onended();if(video.error.code>2&&x.tries)x.convert=true;again(x)};
+video.onended=()=>{const x=here,n=x&&find(x.m.next);if(!x)return;x.at=x.m.duration;if(n&&st?.goOn)watch(n,0);else $('watch').close()};
+video.textTracks.onchange=()=>{const x=here;if(!x?.settled)return;const t=[...video.textTracks].find(t=>t.mode==='showing');x.sub=t?t.label:'';localStorage.setItem('sub',x.sub)};
+$('watch').onclose=drop;$('wclose').onclick=()=>$('watch').close();
+$('wnext').onclick=()=>{const n=find(here?.m.next);if(n)watch(n,0)};
+addEventListener('pagehide',()=>{if(here?.key)tell('unwatch',here,here.ready?here.at:-1)});
+$('watch').addEventListener('keydown',e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey||e.target.tagName==='BUTTON')return;
+  const k=e.key;
+  if(k===' ')video.paused?video.play().catch(()=>{}):video.pause();
+  else if(k==='ArrowLeft'||k==='ArrowRight')video.currentTime=Math.max(0,video.currentTime+(k==='ArrowLeft'?-10:10));
+  else if(k==='f'&&video.requestFullscreen)document.fullscreenElement?document.exitFullscreen():video.requestFullscreen();
+  else return;
+  e.preventDefault();e.stopPropagation();
+},true);
+
 // Each select keeps the options and the value; a button and a menu in the page's
 // own style stand in for it.
 function dress(sel){
@@ -477,7 +557,7 @@ function drawNow(){
   if(subFor!==m.id){subFor=m.id;$('sub').innerHTML='<option value="-1">Subtitles off</option>'+m.subs.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join('')}
   for(const [id,v] of [['sub',p.sub],['rate',p.rate],['sync',p.sync],['quality',st.full4K?3840:1920]])if($(id).value!==String(v))$(id).value=v;
 }
-async function tick(){try{st=await get('/api/state');drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}
+async function tick(){try{st=await get('/api/state');document.body.classList.toggle('guest',!st.owner);drawNow();if($('detail').open)drawPrep()}catch{$('dot').className='dot'}}
 async function load(){try{const l=await get('/api/library'),k=JSON.stringify(l);if(k!==lastLib){lastLib=k;lib=l;draw();if($('detail').open&&openShow){if(shows.get(openShow)?.now.id!==open)showShow(openShow,+$('season').value);else drawEpisodes()}if($('setup').open)drawDrive()}}catch{}}
 addEventListener('keydown',e=>{
   const t=e.target,p=st?.player;

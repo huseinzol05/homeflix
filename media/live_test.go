@@ -38,11 +38,12 @@ func TestLive(t *testing.T) {
 		name  string
 		start float64
 		order []float64 // where to read first, as parts of the file
-	}{{"front to back", 0, nil}, {"with skips", 21, []float64{0.999, 0.5, 0.52, 0.2, 0.8, 0.1}}} {
+		codec string
+	}{{"front to back", 0, nil, "hevc"}, {"with skips", 21, []float64{0.999, 0.5, 0.52, 0.2, 0.8, 0.1}, "hevc"}, {"for a browser", 21, []float64{0.999, 0.5, 0.2}, "h264"}} {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
 		dir := t.TempDir()
-		l, err := NewLive(ctx, m, 0, 1920, c.start, dir)
+		l, err := NewLive(ctx, m, 0, 1920, c.start, dir, c.codec == "h264")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,6 +64,21 @@ func TestLive(t *testing.T) {
 		if err != nil || int64(len(all)) != size {
 			t.Fatalf("%s: read %d of %d: %v", c.name, len(all), size, err)
 		}
+		// The same movie in pieces, as HLS players get it.
+		pieces := bytes.Clone(l.Init())
+		for k := range strings.Count(string(l.Playlist()), ".m4s") {
+			b, err := l.Piece(ctx, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pieces = append(pieces, b...)
+		}
+		hls := filepath.Join(t.TempDir(), "hls.mp4")
+		os.WriteFile(hls, pieces, 0o600)
+		n, _ := exec.Command("ffprobe", "-v", "error", "-count_packets", "-select_streams", "v", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", hls).Output()
+		if got, _ := strconv.Atoi(strings.TrimSpace(string(n))); got < 41*24000/1001-1 || got > 41*24000/1001+1 {
+			t.Errorf("%s: %q frames in the pieces", c.name, n)
+		}
 		for at, b := range parts {
 			if !bytes.Equal(all[at:at+int64(len(b))], b) {
 				t.Errorf("%s: the same place in the file must always read the same", c.name)
@@ -72,6 +88,10 @@ func TestLive(t *testing.T) {
 		os.WriteFile(out, all, 0o600)
 		if b, err := exec.Command("ffmpeg", "-nostdin", "-v", "warning", "-i", out, "-f", "null", "-").CombinedOutput(); err != nil || len(b) > 0 {
 			t.Errorf("%s: %v %s", c.name, err, b)
+		}
+		codec, _ := exec.Command("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name", "-of", "csv=p=0", out).Output()
+		if got := strings.TrimSpace(string(codec)); got != c.codec {
+			t.Errorf("%s: the picture is %s", c.name, got)
 		}
 		// Every frame has to be there once, evenly.
 		p, _ := exec.Command("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time", "-of", "csv=p=0", out).Output()
@@ -117,7 +137,7 @@ func TestLivePieces(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, start := range []float64{0, 7} {
-				l, err := NewLive(ctx, m, 0, 320, start, t.TempDir())
+				l, err := NewLive(ctx, m, 0, 320, start, t.TempDir(), false)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -162,7 +182,7 @@ func TestLiveManyReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := NewLive(ctx, m, 0, 320, 0, t.TempDir())
+	l, err := NewLive(ctx, m, 0, 320, 0, t.TempDir(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

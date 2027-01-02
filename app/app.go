@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,8 +45,10 @@ type settings struct {
 type App struct {
 	home       string
 	dir, cache string
-	live       atomic.Int32 // conversions running for the TV
+	lock       *os.File     // held while the program runs
+	live       atomic.Int32 // conversions running for the TV and browsers
 	player     *player
+	viewers    *viewers
 	torrents   *torrents.Manager
 	rescan     chan struct{}
 
@@ -79,6 +82,15 @@ func New() (*App, error) {
 			return nil, err
 		}
 	}
+	// Two at once would delete each other's conversions and settings.
+	lock, err := os.OpenFile(filepath.Join(a.dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil, errors.New("Homeflix is already running with other options. Stop it first")
+	}
+	a.lock = lock
 	if b, err := os.ReadFile(a.settingsPath()); err == nil {
 		if err := json.Unmarshal(b, &a.set); err != nil {
 			return nil, fmt.Errorf("%s: %w", a.settingsPath(), err)
@@ -98,6 +110,7 @@ func New() (*App, error) {
 	}
 	os.RemoveAll(a.liveDir()) // left by a crash
 	a.player = &player{app: a}
+	a.viewers = &viewers{app: a, list: map[string]*viewer{}}
 	downloads := filepath.Join(home, "Downloads")
 	if !contains(a.set.Folders, downloads) {
 		downloads = a.set.Folders[0]
@@ -107,11 +120,12 @@ func New() (*App, error) {
 	}
 	go func() {
 		for range time.Tick(2 * time.Second) {
-			a.torrents.Busy(a.player.state().Movie != "")
+			a.torrents.Busy(a.player.state().Movie != "" || a.viewers.any())
 		}
 	}()
 	go a.scanLoop()
 	go a.player.watch()
+	go a.viewers.tidy()
 	go a.player.watchPower()
 	go a.prepareLoop()
 	go func() { // also later: routers give out new addresses
@@ -127,6 +141,7 @@ func New() (*App, error) {
 // Close stops the downloads, which go on at the next start.
 func (a *App) Close() {
 	a.player.closeLive(nil)
+	a.viewers.closeAll()
 	a.player.endPairing(nil)
 	a.torrents.Close()
 }
@@ -189,6 +204,15 @@ func (a *App) setProgress(id string, pos float64, seen bool) {
 		s.Progress[id] = pos
 		s.Watched[id] = time.Now().Unix()
 	})
+}
+
+// reached notes how far somebody watched m.
+func (a *App) reached(m *media.Movie, pos float64) {
+	seen := pos > m.Duration*0.96
+	if seen {
+		pos = 0
+	}
+	a.setProgress(m.ID, pos, seen)
 }
 
 // next is the episode after m, or nil.
@@ -467,7 +491,7 @@ type card struct {
 	Queued   bool    `json:"queued"`
 }
 
-// Handler serves the page and its API to this computer only.
+// Handler serves the page, its API and the movies for browsers.
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -489,6 +513,7 @@ func (a *App) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "max-age=86400")
 		http.ServeFile(w, r, path)
 	})
+	mux.HandleFunc("GET /watch/{key}/{name}", a.viewers.serve)
 	mux.HandleFunc("GET /api/library", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		cards := []card{}
@@ -516,18 +541,22 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		s := a.player.state()
 		a.mu.Lock()
-		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "full4K": a.set.Full4K, "goOn": !a.set.StopEach}
+		out := map[string]any{"player": s, "tv": a.set.TV, "prep": a.prep, "syncMs": a.set.SyncMS, "full4K": a.set.Full4K, "goOn": !a.set.StopEach, "owner": onThisMac(r)}
 		a.mu.Unlock()
 		reply(w, out, nil)
 	})
 	mux.HandleFunc("GET /api/downloads", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"items": a.torrents.Views(), "debrid": a.torrents.Account()}, nil)
+		account := any(a.torrents.Account())
+		if !onThisMac(r) { // with the sign-in code somebody else could take the account
+			account = struct{}{}
+		}
+		reply(w, map[string]any{"items": a.torrents.Views(), "debrid": account}, nil)
 	})
 	mux.HandleFunc("GET /api/tvs", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, cast.Discover(r.Context(), 2*time.Second), nil)
 	})
 	mux.HandleFunc("POST /api/{action}", a.action)
-	return local(mux)
+	return guard(mux)
 }
 
 var artGate = make(chan struct{}, 2)
@@ -550,9 +579,15 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 		Link   string  `json:"link"`
 		Pin    string  `json:"pin"`
 		File   []byte  `json:"file"` // a .torrent file
+		// Convert the movie, as the browser could not play the file.
+		Convert bool `json:"convert"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&in); err != nil {
 		http.Error(w, "bad request", 400)
+		return
+	}
+	if ownerOnly[r.PathValue("action")] && !onThisMac(r) {
+		http.Error(w, "only at http://localhost on the Mac itself", http.StatusForbidden)
 		return
 	}
 	p := a.player
@@ -568,6 +603,19 @@ func (a *App) action(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		err = p.play(m, in.Start, in.Sub)
+	case "watch":
+		m := a.movie(in.ID)
+		if m == nil {
+			err = errors.New("that movie is gone")
+			break
+		}
+		x, e := a.viewers.open(r.Context(), m, min(max(in.Start, 0), m.Duration), in.Convert)
+		reply(w, x, e)
+		return
+	case "watching":
+		err = a.viewers.watching(in.ID, in.Value)
+	case "unwatch":
+		a.viewers.leave(in.ID, in.Value)
 	case "pause":
 		err = simple(func(ctx context.Context, c *cast.Client) error { return c.Pause(ctx) })
 	case "resume":
@@ -717,16 +765,54 @@ func reply(w http.ResponseWriter, v any, err error) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// local turns away other computers and other web pages open in the browser.
-func local(h http.Handler) http.Handler {
+// ownerOnly are the actions for somebody at the Mac: its folders, the window
+// that opens on its screen, and its Real-Debrid account.
+var ownerOnly = map[string]bool{"addfolder": true, "removefolder": true, "debridconnect": true, "debriddisconnect": true}
+
+func onThisMac(r *http.Request) bool {
+	return address(r.RemoteAddr).IsLoopback()
+}
+
+// tailnet is the range of addresses that Tailscale gives out.
+var tailnet = netip.MustParsePrefix("100.64.0.0/10")
+
+// address is the one a request came from.
+func address(remote string) netip.Addr {
+	a, _ := netip.ParseAddrPort(remote)
+	return a.Addr().Unmap().WithZone("")
+}
+
+// nearby reports whether an address is of this computer or a private network.
+func nearby(remote string) bool {
+	ip := address(remote)
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || tailnet.Contains(ip)
+}
+
+// bonjour is the name of this Mac on its network, such as my-mac.local.
+var bonjour = sync.OnceValue(func() string {
+	out, err := exec.Command("scutil", "--get", "LocalHostName").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(string(out))) + ".local"
+})
+
+// ours reports whether the page was opened by an address or by this computer's
+// own name. Others can point a name of theirs at this computer, and a web page
+// must not get in with it.
+func ours(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(host)
+	return host == "localhost" || net.ParseIP(host) != nil || strings.HasSuffix(host, ".local") && host == bonjour()
+}
+
+// guard turns away the internet and other web pages open in the browser.
+func guard(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.Host)
-		if err != nil {
-			host = r.Host
-		}
-		origin := r.Header.Get("Origin")
-		if host != "localhost" && host != "127.0.0.1" ||
-			r.Method != "GET" && (origin != "http://"+r.Host || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")) {
+		if !nearby(r.RemoteAddr) || !ours(r.Host) ||
+			r.Method != "GET" && r.Method != "HEAD" && (r.Header.Get("Origin") != "http://"+r.Host || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
