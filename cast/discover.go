@@ -117,14 +117,14 @@ func Identify(ctx context.Context, addr string) string {
 }
 
 // Match finds the device d again among those on the network now: by its ID, or
-// by its name when the ID is not known and only one has that name.
+// by its name when its ID was never known and only one has that name.
 func (d Device) Match(now []Device) (Device, bool) {
 	var same []Device
 	for _, n := range now {
 		if d.ID != "" && n.ID == d.ID {
 			return n, true
 		}
-		if n.Name == d.Name && (d.ID == "" || n.ID == "") {
+		if n.Name == d.Name && d.ID == "" {
 			same = append(same, n)
 		}
 	}

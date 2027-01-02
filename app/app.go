@@ -274,8 +274,13 @@ func (a *App) findTV(ctx context.Context) bool {
 	if d == cur {
 		return false
 	}
-	a.update(func(s *settings) { s.TV = d })
-	return d.Addr != cur.Addr
+	kept := false
+	a.update(func(s *settings) {
+		if kept = s.TV == cur; kept { // somebody may have chosen another one meanwhile
+			s.TV = d
+		}
+	})
+	return kept && d.Addr != cur.Addr
 }
 
 func (a *App) scanLoop() {

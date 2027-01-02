@@ -166,7 +166,12 @@ func (p *player) watchPower() {
 			c, err := net.DialTimeout("tcp", addr, 2*time.Second)
 			if err != nil {
 				if p.op.TryLock() { // a command may be switching it on
-					p.missed()
+					p.mu.Lock()
+					same := p.client == nil
+					p.mu.Unlock()
+					if same && p.app.tv().Addr == addr { // or it was another TV
+						p.missed()
+					}
 					p.op.Unlock()
 				}
 				look()
