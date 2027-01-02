@@ -77,3 +77,29 @@ func TestSurround(t *testing.T) {
 		t.Errorf("%d is not louder than %d, or distorts", loud, plain)
 	}
 }
+
+// Quiet and loud come closer together, and go back to normal soon.
+func TestEvenSound(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	const tone = "if(between(t,2,4),0.25,0.01)*sin(2*PI*500*t)" // 28 dB apart
+	pcm := run(t, "-f", "lavfi", "-i", "aevalsrc='"+strings.ReplaceAll(strings.Repeat(tone+"|", 5)+tone, ",", "\\,")+"':c=5.1:s=48000:d=6",
+		"-af", "aresample=48000:async=1000:first_pts=0"+surround, "-f", "s16le", "-")
+	level := func(from, to float64) float64 {
+		sum, n := 0.0, 0
+		for i := int(from*48000) * 4; i < int(to*48000)*4; i += 4 {
+			v := float64(int16(uint16(pcm[i])|uint16(pcm[i+1])<<8)) / 32768
+			sum, n = sum+v*v, n+1
+		}
+		return 10 * math.Log10(sum/float64(n))
+	}
+	quiet, loud, after := level(1, 1.9), level(3, 3.9), level(5, 5.9)
+	t.Logf("quiet %.1f dB, loud %.1f dB, quiet again %.1f dB", quiet, loud, after)
+	if d := loud - quiet; d < 4 || d > 16 {
+		t.Errorf("they are %.1f dB apart", d)
+	}
+	if math.Abs(after-quiet) > 1.5 {
+		t.Errorf("%.1f dB before the loud part, and %.1f dB after it", quiet, after)
+	}
+}

@@ -328,11 +328,15 @@ func bitRate(width int) int {
 	return 4_000_000
 }
 
-// surround mixes 5.1 and the like down to stereo. ffmpeg would leave out the bass
-// channel, and the result is quiet: such sound is made for a cinema, where it is
-// played much louder, and at home the effects get lost. The limiter keeps loud
-// moments from distorting, and adds no delay.
-const surround = ":ochl=stereo:osf=fltp:lfe_mix_level=0.7:slev=1,volume=8dB,alimiter=limit=0.9:level=0:attack=5:release=80:latency=1"
+// surround mixes 5.1 and the like down to stereo. Such sound is made for a
+// cinema, with effects that are far louder or quieter than the voices. At home
+// one is always too loud or too quiet, so the compressor halves the difference
+// and lifts the rest. The limiter keeps loud moments from distorting. Neither
+// adds a delay, and both forget what was before within half a second, so that
+// pieces of different conversions fit together.
+const surround = ":ochl=stereo:osf=fltp:lfe_mix_level=0.7:slev=1," +
+	"acompressor=threshold=-40dB:ratio=3:attack=20:release=400:knee=6:detection=rms:link=maximum,volume=20dB," +
+	"alimiter=limit=0.9:level=0:attack=5:release=80:latency=1"
 
 func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 	a := append([]string{}, in...)
@@ -365,7 +369,11 @@ func encode(m *Movie, start, sync float64, width int, in ...string) []string {
 
 // PreparedPath is where the converted copy of m belongs.
 func PreparedPath(m *Movie, dir string, width int) string {
-	return filepath.Join(dir, fmt.Sprintf("%s-%d-%d.mp4", m.ID, m.Modified, min(width, m.Width)))
+	sound := ""
+	if m.Channels > 2 { // copies from before the sound was evened out do not count
+		sound = "-even"
+	}
+	return filepath.Join(dir, fmt.Sprintf("%s-%d-%d%s.mp4", m.ID, m.Modified, min(width, m.Width), sound))
 }
 
 // Prepare converts the whole movie to a file, which the TV's remote can seek in
@@ -398,6 +406,9 @@ func Prepare(ctx context.Context, m *Movie, dir string, width int, started func(
 			return ctx.Err()
 		}
 		return fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	if old := strings.Replace(out, "-even.mp4", ".mp4", 1); old != out {
+		os.Remove(old)
 	}
 	return os.Rename(part, out)
 }
